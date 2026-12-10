@@ -11,7 +11,11 @@ sealed interface Command {
     data class OpenApp(val name: String) : Command
     data class CloseApp(val name: String) : Command
     data class Call(val who: String) : Command
-    data class Volume(val action: VolumeAction, val percent: Int? = null) : Command
+    data class Volume(
+        val action: VolumeAction,
+        val percent: Int? = null,
+        val stream: AudioStream = AudioStream.MEDIA,
+    ) : Command
     data class Toggle(val what: Toggleable, val on: Boolean) : Command
     data class Search(val query: String) : Command
     data object ReadNotifications : Command
@@ -25,5 +29,7 @@ sealed interface Command {
 data class StudyItem(val subject: String, val minutes: Int?)
 
 enum class VolumeAction { UP, DOWN, MUTE, UNMUTE, MAX, SET }
+
+enum class AudioStream { MEDIA, RING, ALARM, NOTIFICATION }
 
 enum class Toggleable { WIFI, BLUETOOTH, INTERNET, FLASHLIGHT }

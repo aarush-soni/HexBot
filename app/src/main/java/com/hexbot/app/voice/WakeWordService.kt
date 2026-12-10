@@ -52,14 +52,23 @@ class WakeWordService : Service() {
         } else {
             startForeground(HexNotifications.ID_SERVICE, n)
         }
+        VoiceState.status.value = "Starting…"
         if (loop?.isActive != true) loop = scope.launch { listen() }
         return START_STICKY
     }
 
     override fun onDestroy() {
         scope.cancel()
-        running = false
+        VoiceState.listening.value = false
+        VoiceState.level.value = 0f
+        if (VoiceState.status.value == LISTENING || VoiceState.status.value.startsWith("Starting")) {
+            VoiceState.status.value = "Not listening"
+        }
         super.onDestroy()
+    }
+
+    private fun idle() {
+        VoiceState.status.value = LISTENING
     }
 
     private suspend fun listen() {
@@ -67,7 +76,7 @@ class WakeWordService : Service() {
         Speaker.init(ctx)
 
         if (!ModelManager.isInstalled(ctx)) {
-            HexLog.add("hex", "The voice model isn't downloaded yet. Open HexBot and tap Download.")
+            VoiceState.status.value = "Voice model missing. Download it in the app."
             stopSelf()
             return
         }
@@ -75,7 +84,9 @@ class WakeWordService : Service() {
         var model: Model? = null
         var rec: Recognizer? = null
         var audio: AudioRecord? = null
+        var failure: String? = null
         try {
+            VoiceState.status.value = "Loading voice model…"
             LibVosk.setLogLevel(LogLevel.WARNINGS)
             val m = Model(ModelManager.dir(ctx).absolutePath)
             model = m
@@ -94,16 +105,16 @@ class WakeWordService : Service() {
             )
             audio = a
             if (a.state != AudioRecord.STATE_INITIALIZED) {
-                HexLog.add("hex", "I couldn't start the microphone.")
-                stopSelf()
+                failure = "Couldn't open the microphone. Is another app using it?"
                 return
             }
             a.startRecording()
-            running = true
+            VoiceState.listening.value = true
+            idle()
             HexNotifications.updateForeground(ctx, "Listening for “Hey Hex”")
-            HexLog.add("hex", "Listening. Say “Hey Hex” followed by a command.")
+            HexLog.add("hex", "I'm listening. Say “Hey Hex” and then a command.")
 
-            val buf = ShortArray(4000)
+            val buf = ShortArray(1600) // 100 ms of audio
             var armedUntil = 0L
             var wasBusy = false
 
@@ -114,6 +125,7 @@ class WakeWordService : Service() {
                 // Don't listen while HexBot is talking, so it can't hear itself.
                 if (Speaker.isBusy()) {
                     wasBusy = true
+                    VoiceState.level.value = 0f
                     continue
                 }
                 if (wasBusy) {
@@ -122,32 +134,56 @@ class WakeWordService : Service() {
                     continue
                 }
 
-                if (!r.acceptWaveForm(buf, n)) continue
+                // Mic loudness for the orb animation
+                var sum = 0.0
+                for (k in 0 until n) {
+                    val v = buf[k].toDouble()
+                    sum += v * v
+                }
+                val rms = Math.sqrt(sum / n) / 32768.0
+                VoiceState.level.value = (rms * 7.0).coerceIn(0.0, 1.0).toFloat()
+
+                if (armedUntil != 0L && System.currentTimeMillis() > armedUntil) {
+                    armedUntil = 0L
+                    idle()
+                }
+
+                if (!r.acceptWaveForm(buf, n)) {
+                    val partial = JSONObject(r.partialResult).optString("partial").trim()
+                    if (partial.isNotEmpty()) VoiceState.caption.value = partial
+                    continue
+                }
+
                 val heard = JSONObject(r.result).optString("text").trim()
                 if (heard.isEmpty()) continue
+                VoiceState.caption.value = heard
 
                 val (woke, rest) = CommandParser.splitWake(heard)
                 val now = System.currentTimeMillis()
                 when {
                     woke && rest.isEmpty() -> {
                         armedUntil = now + ARMED_MS
+                        VoiceState.status.value = "Yes? I'm listening…"
                         Speaker.say("Yes?")
                     }
                     woke -> {
-                        armedUntil = 0
+                        armedUntil = 0L
                         dispatch(heard)
                     }
                     now < armedUntil -> {
-                        armedUntil = 0
+                        armedUntil = 0L
                         dispatch(heard)
                     }
-                    // otherwise: not for us, ignore and forget it
+                    // otherwise: not for us, ignore it
                 }
             }
-        } catch (e: Exception) {
-            HexLog.add("hex", "Listening stopped: ${e.message ?: e.javaClass.simpleName}")
+        } catch (e: Throwable) {
+            failure = "Listening stopped: ${e.message ?: e.javaClass.simpleName}"
         } finally {
-            running = false
+            VoiceState.listening.value = false
+            VoiceState.level.value = 0f
+            VoiceState.status.value = failure ?: "Not listening"
+            if (failure != null) HexLog.add("hex", failure)
             try { audio?.stop() } catch (e: Exception) { /* already stopped */ }
             audio?.release()
             rec?.close()
@@ -157,6 +193,7 @@ class WakeWordService : Service() {
 
     private fun dispatch(heard: String) {
         scope.launch {
+            VoiceState.status.value = "Working on it…"
             HexLog.add("you", heard)
             val reply = try {
                 Executor(applicationContext).handle(heard)
@@ -165,16 +202,15 @@ class WakeWordService : Service() {
             }
             HexLog.add("hex", reply)
             Speaker.say(reply)
+            if (VoiceState.listening.value) idle()
         }
     }
 
     companion object {
         const val ACTION_STOP = "com.hexbot.app.STOP"
+        const val LISTENING = "Listening for “Hey Hex”"
         private const val SAMPLE_RATE = 16000
         private const val ARMED_MS = 7000L
-
-        @Volatile var running = false
-            private set
 
         fun start(ctx: Context): Boolean {
             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {

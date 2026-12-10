@@ -11,7 +11,7 @@
 
 | Say… | What happens |
 |---|---|
-| `Hey Hex, set an alarm for 7 30 am` | Alarm that rings until you dismiss it |
+| `Hey Hex, set an alarm for 7 30 am` | Alarm in your phone's **Clock app** (see note below) |
 | `Hex, remind me to drink water in ten minutes` | Reminder notification |
 | `Hex, set a timer for 25 minutes` | Timer |
 | `Hex, I'm starting to study maths now, then chemistry after 45 minutes` | **Study timetable.** HexBot reminds you when to switch |
@@ -28,6 +28,25 @@
 
 If you only say **“Hey Hex”**, it answers “Yes?” and listens for the command for 7 seconds.
 You can also type commands into the app to test without talking.
+
+**About alarms:** Android only lets HexBot put an alarm into the Clock app while HexBot is on screen, or if
+you allowed *Display over other apps* for HexBot (Setup tab). Otherwise HexBot sets its own alarm instead.
+Those show up in the **Plan** tab. Reminders, timers and the study timetable always live in the Plan tab.
+
+**About volume:** “volume” means *media* volume. Say “ring volume”, “alarm volume” or “notification volume” for the others.
+HexBot reads the level back from Android and tells you what it really is.
+
+## If HexBot doesn't react to “Hey Hex”
+
+Open the **Home** tab and look at the orb while you speak:
+
+* **The bars move when you talk** → the microphone works. Look at the quoted line under the orb: that is exactly what
+  the recognizer heard. If it prints something like “hey hacks”, that is fine (HexBot accepts sound-alikes).
+  If it prints something unrelated, try speaking a little slower and closer, or pick a different voice model in
+  `ModelManager.kt` (`MODEL_URL`).
+* **The bars stay flat** → Android is not giving HexBot the microphone. Check that **Microphone** is on in Setup, that no
+  other app (a call, a recorder, another assistant) is using it, and that the status says *Listening*.
+* **The status shows an error** → send that text to Claude.
 
 ### Not possible or not done yet (and why)
 

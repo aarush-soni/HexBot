@@ -12,11 +12,20 @@ object Speaker {
 
     @Volatile private var ready = false
     @Volatile private var speaking = false
+    @Volatile private var speakingSince = 0L
     @Volatile private var quietUntil = 0L
     private val pending = ArrayList<String>()
 
-    /** True while talking, and for a moment after, so HexBot doesn't hear itself. */
-    fun isBusy(): Boolean = speaking || System.currentTimeMillis() < quietUntil
+    /**
+     * True while talking, and for a moment after, so HexBot doesn't hear itself.
+     * Safety valve: if the TTS engine never reports "done", stop waiting after 25 seconds
+     * so the microphone can never get stuck muted.
+     */
+    fun isBusy(): Boolean {
+        val now = System.currentTimeMillis()
+        val stillSpeaking = speaking && now - speakingSince < 25_000
+        return stillSpeaking || now < quietUntil
+    }
 
     @Synchronized
     fun init(ctx: Context) {
@@ -37,9 +46,15 @@ object Speaker {
                 t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         speaking = true
+                        speakingSince = System.currentTimeMillis()
                     }
 
                     override fun onDone(utteranceId: String?) {
+                        speaking = false
+                        quietUntil = System.currentTimeMillis() + 800
+                    }
+
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
                         speaking = false
                         quietUntil = System.currentTimeMillis() + 800
                     }

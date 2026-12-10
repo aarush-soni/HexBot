@@ -8,9 +8,11 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.provider.AlarmClock
 import android.provider.ContactsContract
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.hexbot.app.AppState
 import com.hexbot.app.schedule.Reminder
 import com.hexbot.app.schedule.Scheduler
 import com.hexbot.app.schedule.Store
@@ -86,9 +88,34 @@ class Executor(context: Context) {
         }
     }
 
+    /**
+     * Preferred: put the alarm in the phone's own Clock app, so it shows up there.
+     * Android only lets us launch the Clock app if HexBot is on screen or has "Display over other apps".
+     * Fallback (or if the alarm is more than 24 h away, which Clock can't take): a HexBot alarm, listed in the Plan tab.
+     */
     private fun setAlarm(c: Command.SetAlarm): String {
+        val at = Instant.ofEpochMilli(c.atMillis).atZone(ZoneId.systemDefault())
+        val within24h = c.atMillis - System.currentTimeMillis() < 24 * 3_600_000L
+        val canLaunch = AppState.visible || Settings.canDrawOverlays(ctx)
+
+        if (within24h && canLaunch) {
+            val intent = Intent(AlarmClock.ACTION_SET_ALARM)
+                .putExtra(AlarmClock.EXTRA_HOUR, at.hour)
+                .putExtra(AlarmClock.EXTRA_MINUTES, at.minute)
+                .putExtra(AlarmClock.EXTRA_MESSAGE, "HexBot")
+                .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            if (intent.resolveActivity(ctx.packageManager) != null) {
+                try {
+                    startNewTask(intent)
+                    return "Alarm set for ${friendly(c.atMillis)}. You'll find it in your Clock app."
+                } catch (e: Exception) {
+                    // fall through to the HexBot alarm below
+                }
+            }
+        }
+
         schedule(c.label, c.atMillis, "alarm")
-        return "Alarm set for ${friendly(c.atMillis)}."
+        return "Alarm set for ${friendly(c.atMillis)}. It's a HexBot alarm, listed in the Plan tab."
     }
 
     private fun setReminder(c: Command.SetReminder): String {
@@ -211,19 +238,43 @@ class Executor(context: Context) {
 
     private fun volume(c: Command.Volume): String {
         val am = ctx.getSystemService(AudioManager::class.java)
-        val stream = AudioManager.STREAM_MUSIC
+        val stream = when (c.stream) {
+            AudioStream.MEDIA -> AudioManager.STREAM_MUSIC
+            AudioStream.RING -> AudioManager.STREAM_RING
+            AudioStream.ALARM -> AudioManager.STREAM_ALARM
+            AudioStream.NOTIFICATION -> AudioManager.STREAM_NOTIFICATION
+        }
+        val name = when (c.stream) {
+            AudioStream.MEDIA -> "Media"
+            AudioStream.RING -> "Ring"
+            AudioStream.ALARM -> "Alarm"
+            AudioStream.NOTIFICATION -> "Notification"
+        }
         val max = am.getStreamMaxVolume(stream)
-        return when (c.action) {
-            VolumeAction.UP -> { am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI); "Volume up." }
-            VolumeAction.DOWN -> { am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI); "Volume down." }
-            VolumeAction.MUTE -> { am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI); "Muted." }
-            VolumeAction.UNMUTE -> { am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI); "Unmuted." }
-            VolumeAction.MAX -> { am.setStreamVolume(stream, max, AudioManager.FLAG_SHOW_UI); "Volume at maximum." }
-            VolumeAction.SET -> {
-                val p = c.percent ?: 50
-                am.setStreamVolume(stream, Math.round(max * p / 100f), AudioManager.FLAG_SHOW_UI)
-                "Volume set to $p percent."
+        val ui = AudioManager.FLAG_SHOW_UI
+        return try {
+            when (c.action) {
+                VolumeAction.UP -> am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, ui)
+                VolumeAction.DOWN -> am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, ui)
+                VolumeAction.MUTE -> am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, ui)
+                VolumeAction.UNMUTE -> am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, ui)
+                VolumeAction.MAX -> am.setStreamVolume(stream, max, ui)
+                VolumeAction.SET -> am.setStreamVolume(stream, Math.round(max * (c.percent ?: 50) / 100f), ui)
             }
+            // Report what Android actually did, not what we asked for.
+            val now = if (max > 0) Math.round(100f * am.getStreamVolume(stream) / max) else 0
+            when (c.action) {
+                VolumeAction.MUTE ->
+                    if (am.isStreamMute(stream)) "$name muted." else "I asked Android to mute $name, but it's still at $now percent."
+                VolumeAction.SET -> {
+                    val want = c.percent ?: 50
+                    if (Math.abs(now - want) > 12) "I asked for $want percent, but Android kept $name volume at $now percent."
+                    else "$name volume is now $now percent."
+                }
+                else -> "$name volume is now $now percent."
+            }
+        } catch (e: SecurityException) {
+            "Android won't let me change $name volume. It may need Do Not Disturb access for HexBot in system settings."
         }
     }
 

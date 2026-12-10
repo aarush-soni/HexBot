@@ -6,7 +6,9 @@ import java.time.LocalDateTime
 object CommandParser {
     private fun re(p: String) = Regex(p)
 
-    private val WAKE_RE = re("^(?:(?:hey|hay|hi|okay|ok)\\s+)?(?:hex\\s?bot|hex|hecks|hacks)\\b[ ,]*")
+    private val GREETINGS = setOf("hey", "hay", "hi", "hello", "okay", "ok")
+    private val JUNK = setOf("the", "a", "uh", "um", "so", "and", "oh")
+    private val VOLUME_WORD = re("\\bvolume\\b")
 
     private val HELP = re("^(?:help|what can you do|what do you do|your commands)\\b")
     private val LEARN = re("^(?:remember|learn)(?: that)? (.+?) (?:means|is|as) (.+)$")
@@ -36,11 +38,30 @@ object CommandParser {
             "who is|who was|what is|what are|what was|define|explain)\\s+(.+)$"
     )
 
+    /**
+     * Speech recognizers often hear "hex" as "hacks", "hecks", "hex's"... so compare by sound-alike:
+     * every "ks/cks/cs/x" becomes "x" and every vowel run becomes "e". "hex", "hacks", "hecks", "hax", "ex" all match.
+     */
+    fun isWakeToken(token: String): Boolean {
+        val t = token.removeSuffix("'s")
+        val key = t.replace(Regex("c?ks|cs|x"), "x").replace(Regex("[aeiou]+"), "e")
+        return key == "hex" || key == "ex"
+    }
+
     /** Returns (heardWakeWord, text with the wake word removed). */
     fun splitWake(raw: String): Pair<Boolean, String> {
         val n = Normalizer.normalize(raw)
-        val m = WAKE_RE.find(n) ?: return false to n
-        return true to n.substring(m.range.last + 1).trim()
+        val tokens = n.split(" ").filter { it.isNotEmpty() }
+        var i = 0
+        if (i < tokens.size && tokens[i] in JUNK) i++
+        if (i < tokens.size && tokens[i] in GREETINGS) i++
+        if (i < tokens.size && (isWakeToken(tokens[i]) || tokens[i] == "hexbot")) {
+            i++
+            if (i < tokens.size && tokens[i] == "bot") i++
+            while (i < tokens.size && tokens[i] == ",") i++
+            return true to tokens.drop(i).joinToString(" ").trim()
+        }
+        return false to n
     }
 
     fun parse(raw: String, now: LocalDateTime = LocalDateTime.now()): Command {
@@ -51,7 +72,7 @@ object CommandParser {
         if (CANCEL_TT.containsMatchIn(t)) return Command.CancelTimetable
         if (HELP.containsMatchIn(t)) return Command.Help
 
-        if (ALARM.containsMatchIn(t)) return alarm(t, now)
+        if (ALARM.containsMatchIn(t) && !VOLUME_WORD.containsMatchIn(t)) return alarm(t, now)
         if (TIMER.containsMatchIn(t)) return timer(t, now)
         if (REMIND.containsMatchIn(t)) return reminder(t, now)
 
@@ -118,13 +139,19 @@ object CommandParser {
 
     private fun volume(t: String): Command {
         val pct = Regex("\\b(\\d{1,3})\\b").find(t)?.groupValues?.get(1)?.toIntOrNull()
+        val stream = when {
+            Regex("\\b(?:ring|ringtone|ringer)\\b").containsMatchIn(t) -> AudioStream.RING
+            Regex("\\balarm\\b").containsMatchIn(t) -> AudioStream.ALARM
+            Regex("\\bnotification\\b").containsMatchIn(t) -> AudioStream.NOTIFICATION
+            else -> AudioStream.MEDIA
+        }
         return when {
-            Regex("\\bunmute\\b").containsMatchIn(t) -> Command.Volume(VolumeAction.UNMUTE)
-            Regex("\\bmute\\b").containsMatchIn(t) -> Command.Volume(VolumeAction.MUTE)
-            pct != null -> Command.Volume(VolumeAction.SET, pct.coerceIn(0, 100))
-            Regex("\\b(?:max|maximum|full)\\b").containsMatchIn(t) -> Command.Volume(VolumeAction.MAX)
-            Regex("\\b(?:up|increase|raise|louder|higher|more)\\b").containsMatchIn(t) -> Command.Volume(VolumeAction.UP)
-            Regex("\\b(?:down|decrease|lower|reduce|quieter|softer|less)\\b").containsMatchIn(t) -> Command.Volume(VolumeAction.DOWN)
+            Regex("\\bunmute\\b").containsMatchIn(t) -> Command.Volume(VolumeAction.UNMUTE, null, stream)
+            Regex("\\bmute\\b").containsMatchIn(t) -> Command.Volume(VolumeAction.MUTE, null, stream)
+            pct != null -> Command.Volume(VolumeAction.SET, pct.coerceIn(0, 100), stream)
+            Regex("\\b(?:max|maximum|full)\\b").containsMatchIn(t) -> Command.Volume(VolumeAction.MAX, null, stream)
+            Regex("\\b(?:up|increase|raise|louder|higher|more)\\b").containsMatchIn(t) -> Command.Volume(VolumeAction.UP, null, stream)
+            Regex("\\b(?:down|decrease|lower|reduce|quieter|softer|less)\\b").containsMatchIn(t) -> Command.Volume(VolumeAction.DOWN, null, stream)
             else -> Command.NeedInfo("Volume up, down, mute, or a percentage?")
         }
     }
