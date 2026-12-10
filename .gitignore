@@ -1,0 +1,25 @@
+# Build output
+.gradle/
+build/
+*.apk
+*.aab
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Local config and SECRETS: never commit these
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+.env
+.env.*
+google-services.json
+secrets.properties
+
+# Downloaded voice models
+vosk-model*/
+*.zip

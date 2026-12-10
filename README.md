@@ -1,0 +1,136 @@
+<p align="center">
+  <img src="docs/logo.png" alt="HexBot" width="220">
+</p>
+
+<h1 align="center">HexBot</h1>
+<p align="center">An open-source, offline-first voice assistant for Android.<br>Say <b>“Hey Hex”</b> and tell it what to do.</p>
+
+---
+
+## What works in v0.1
+
+| Say… | What happens |
+|---|---|
+| `Hey Hex, set an alarm for 7 30 am` | Alarm that rings until you dismiss it |
+| `Hex, remind me to drink water in ten minutes` | Reminder notification |
+| `Hex, set a timer for 25 minutes` | Timer |
+| `Hex, I'm starting to study maths now, then chemistry after 45 minutes` | **Study timetable.** HexBot reminds you when to switch |
+| `Hex, timetable maths 45 minutes then break 10 minutes then physics 1 hour` | Same, with explicit durations |
+| `Hex, cancel my timetable` | Clears the timetable |
+| `Hex, what time is it` / `what's the date` | Tells you |
+| `Hex, open WhatsApp` | Opens the app |
+| `Hex, call Mom` | Looks in contacts, then calls |
+| `Hex, volume up / down / mute / set volume to 50` | Volume control |
+| `Hex, turn on the flashlight` | Flashlight |
+| `Hex, read my notifications` | Reads the latest ones aloud |
+| `Hex, search for black holes` | Short summary from Wikipedia |
+| `Hex, remember that mom means Priya Sharma` | Learns nicknames for apps and contacts |
+
+If you only say **“Hey Hex”**, it answers “Yes?” and listens for the command for 7 seconds.
+You can also type commands into the app to test without talking.
+
+### Not possible or not done yet (and why)
+
+| Feature | Status |
+|---|---|
+| Turn Wi-Fi / Bluetooth / mobile data on or off | **Android blocks this for normal apps (Android 10+).** HexBot opens the right settings panel instead |
+| Force-close other apps | **Android blocks this.** HexBot opens the app's info page, where you tap *Force stop* |
+| Send WhatsApp / Gmail messages | Next step. It will open the chat with your message pre-filled |
+| Smarter “understanding” (LLM) | Next step. See *Keys & privacy* below |
+| Restart listening after phone reboot | Android 14+ doesn't allow a microphone service to start from the background, so open HexBot once after a reboot |
+
+## Keys & privacy
+
+* **There are no API keys, passwords or tokens in this repo.** Speech recognition runs on the phone
+  ([Vosk](https://alphacephei.com/vosk/), Apache-2.0). Search uses Wikipedia's free public API.
+* Audio is processed on the device and thrown away. Only text that starts with “Hey Hex” / “Hex” is acted on.
+* Reminders and nicknames are stored only on your phone.
+* If a feature later needs a secret key (for example an AI model API), it goes on a small server that
+  holds the key. It is **never** put inside the app, because anything inside an APK can be extracted.
+* `.gitignore` already blocks `*.jks`, `*.keystore`, `.env`, `local.properties` and similar files. Don't remove those lines.
+
+## Build it from your phone (no Android Studio needed)
+
+GitHub builds the APK for you.
+
+1. **Create an empty repo** named `HexBot` on github.com (don't add a README).
+2. **In Termux**, one time:
+   ```bash
+   pkg install git unzip
+   termux-setup-storage
+   cd ~
+   unzip ~/storage/downloads/HexBot.zip
+   cd HexBot
+   ```
+3. **Push it:**
+   ```bash
+   git init -b main
+   git add .
+   git commit -m "HexBot v0.1"
+   git remote add origin https://github.com/YOUR-USERNAME/HexBot.git
+   git push -u origin main
+   ```
+   When asked for a password, paste a GitHub **personal access token** (GitHub → Settings →
+   Developer settings → Tokens, with the `repo` + `workflow` permissions).
+4. Open the repo → **Actions** tab → **Build HexBot**. After about 5 minutes, open the finished run and download
+   the **HexBot-apk** artifact.
+5. To get a proper **Release** with the APK attached:
+   ```bash
+   git tag v0.1.0 && git push origin v0.1.0
+   ```
+6. Install `HexBot.apk` (allow “Install unknown apps” for your browser/file manager).
+
+If the build fails, open the failed run, copy the red error lines and send them to Claude to fix.
+
+### First run on the phone
+
+1. Open HexBot → **Download voice model** (~36 MB, once).
+2. Under **Setup**, allow the permissions. Microphone is required. The rest unlock individual features.
+3. Tap **Start listening**. A “HexBot is listening” notification appears (Android requires this).
+4. Say: *“Hey Hex, what time is it?”*
+
+### Keeping updates installable (optional, recommended)
+
+Without your own signing key, every build is signed with a temporary key. Android then refuses to install
+a new build over an old one, so you'd have to uninstall first. To fix that, create a key once in Termux:
+
+```bash
+pkg install openjdk-17
+keytool -genkeypair -v -keystore hexbot.jks -alias hexbot -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 hexbot.jks    # copy this output
+```
+
+Then in the repo go to **Settings → Secrets and variables → Actions** and add:
+
+| Secret | Value |
+|---|---|
+| `HEXBOT_KEYSTORE_B64` | the base64 text from above |
+| `HEXBOT_KEYSTORE_PASSWORD` | the keystore password you chose |
+| `HEXBOT_KEY_ALIAS` | `hexbot` |
+| `HEXBOT_KEY_PASSWORD` | the key password you chose |
+
+**Keep `hexbot.jks` somewhere safe and never commit it.** You'll need the same file for the Play Store later.
+
+## Project layout
+
+```
+app/src/main/java/com/hexbot/app/
+  brain/      CommandParser, TimeParser, TimetableParser, Normalizer (pure Kotlin) + Executor (does the work)
+  voice/      WakeWordService (always-listening), Speaker (voice), ModelManager, NotificationReader
+  schedule/   Alarms, reminders, timetable storage and notifications
+  ui/         MainActivity (Jetpack Compose)
+```
+
+## Roadmap
+
+- [ ] WhatsApp and Gmail messages (pre-filled, one tap to send)
+- [ ] Full-screen alarm screen and snooze
+- [ ] Cancel or list alarms by voice
+- [ ] Follow-up questions (“Remind you when?” → “5 pm”)
+- [ ] Smarter understanding and summaries through a tiny key-holding backend
+- [ ] Better wake word (dedicated detector instead of full speech recognition)
+- [ ] Play Store release (signed AAB)
+
+## License
+
+MIT, see [LICENSE](LICENSE).

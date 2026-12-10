@@ -1,0 +1,29 @@
+package com.hexbot.app.brain
+
+/** Everything HexBot can understand. The parser produces these; the Executor acts on them. */
+sealed interface Command {
+    data class SetAlarm(val atMillis: Long, val label: String) : Command
+    data class SetReminder(val text: String, val atMillis: Long) : Command
+    data class Timetable(val items: List<StudyItem>, val startDelayMs: Long = 0L) : Command
+    data object CancelTimetable : Command
+    data object TellTime : Command
+    data object TellDate : Command
+    data class OpenApp(val name: String) : Command
+    data class CloseApp(val name: String) : Command
+    data class Call(val who: String) : Command
+    data class Volume(val action: VolumeAction, val percent: Int? = null) : Command
+    data class Toggle(val what: Toggleable, val on: Boolean) : Command
+    data class Search(val query: String) : Command
+    data object ReadNotifications : Command
+    data class Learn(val alias: String, val target: String) : Command
+    data object Help : Command
+    data class NeedInfo(val question: String) : Command
+    data class Unknown(val text: String) : Command
+}
+
+/** One block of a study timetable. minutes == null means "no end time given". */
+data class StudyItem(val subject: String, val minutes: Int?)
+
+enum class VolumeAction { UP, DOWN, MUTE, UNMUTE, MAX, SET }
+
+enum class Toggleable { WIFI, BLUETOOTH, INTERNET, FLASHLIGHT }

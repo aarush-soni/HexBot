@@ -1,0 +1,63 @@
+name: Build HexBot
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to attach the APK to a GitHub Release on tags
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      # Optional: sign with your own key so updates install over older versions.
+      # Add these in GitHub -> Settings -> Secrets and variables -> Actions.
+      # If they are missing, the APK is signed with a temporary debug key.
+      - name: Restore signing key (optional)
+        env:
+          KS_B64: ${{ secrets.HEXBOT_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/hexbot.jks"
+            echo "HEXBOT_KEYSTORE=$RUNNER_TEMP/hexbot.jks" >> "$GITHUB_ENV"
+            echo "Using your signing key."
+          else
+            echo "No signing key set: using the debug key."
+          fi
+
+      - name: Build APK
+        env:
+          HEXBOT_KEYSTORE_PASSWORD: ${{ secrets.HEXBOT_KEYSTORE_PASSWORD }}
+          HEXBOT_KEY_ALIAS: ${{ secrets.HEXBOT_KEY_ALIAS }}
+          HEXBOT_KEY_PASSWORD: ${{ secrets.HEXBOT_KEY_PASSWORD }}
+        run: gradle --no-daemon assembleDebug
+
+      - name: Name the APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk HexBot.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HexBot-apk
+          path: HexBot.apk
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: HexBot.apk
+          generate_release_notes: true
