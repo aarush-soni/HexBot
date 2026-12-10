@@ -26,7 +26,8 @@
 | `Hex, search for black holes` | Short summary from Wikipedia |
 | `Hex, remember that mom means Priya Sharma` | Learns nicknames for apps and contacts |
 
-If you only say **“Hey Hex”**, it answers “Yes?” and listens for the command for 7 seconds.
+Say **“Hey Hex”**, wait for the short buzz, then say your command. (Saying it all in one breath also works, but
+the two-step way is more accurate.) In Offline mode it answers “Yes?” and listens for 7 seconds instead.
 You can also type commands into the app to test without talking.
 
 **About alarms:** Android only lets HexBot put an alarm into the Clock app while HexBot is on screen, or if
@@ -62,7 +63,10 @@ Open the **Home** tab and look at the orb while you speak:
 
 * **There are no API keys, passwords or tokens in this repo.** Speech recognition runs on the phone
   ([Vosk](https://alphacephei.com/vosk/), Apache-2.0). Search uses Wikipedia's free public API.
-* Audio is processed on the device and thrown away. Only text that starts with “Hey Hex” / “Hex” is acted on.
+* Listening for “Hey Hex” happens fully on the device. The audio is processed and thrown away.
+* After the wake word, the command you speak is understood by your **phone's own speech service** (usually Google's)
+  because it is much more accurate than an offline model. This needs no API key. If you prefer everything to stay on the
+  phone, choose **Offline** under Setup → Understanding commands.
 * Reminders and nicknames are stored only on your phone.
 * If a feature later needs a secret key (for example an AI model API), it goes on a small server that
   holds the key. It is **never** put inside the app, because anything inside an APK can be extracted.
@@ -127,6 +131,20 @@ Then in the repo go to **Settings → Secrets and variables → Actions** and ad
 | `HEXBOT_KEYSTORE_PASSWORD` | the keystore password you chose |
 | `HEXBOT_KEY_ALIAS` | `hexbot` |
 | `HEXBOT_KEY_PASSWORD` | the key password you chose |
+
+Faster, straight from Termux (instead of the website):
+
+```bash
+pkg install gh
+gh auth login                      # choose GitHub.com → HTTPS → paste a token
+base64 -w0 ~/hexbot.jks > ~/hexbot.b64
+gh secret set HEXBOT_KEYSTORE_B64 -R YOUR-USERNAME/HexBot < ~/hexbot.b64
+gh secret set HEXBOT_KEYSTORE_PASSWORD -R YOUR-USERNAME/HexBot     # paste your password when asked
+gh secret set HEXBOT_KEY_ALIAS -R YOUR-USERNAME/HexBot -b hexbot
+gh secret set HEXBOT_KEY_PASSWORD -R YOUR-USERNAME/HexBot          # same password again
+```
+
+The first build signed with your key still needs the old HexBot uninstalled once. After that, every update installs over the top.
 
 **Keep `hexbot.jks` somewhere safe and never commit it.** You'll need the same file for the Play Store later.
 

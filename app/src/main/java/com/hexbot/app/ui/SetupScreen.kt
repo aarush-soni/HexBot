@@ -27,6 +27,9 @@ fun SetupScreen(
     progress: Int,
     downloadError: String?,
     onDownload: () -> Unit,
+    engine: String,
+    googleAvailable: Boolean,
+    onEngine: (String) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -60,6 +63,42 @@ fun SetupScreen(
                     )
                 }
                 if (downloadError != null) Text(downloadError, color = HexAmber, fontSize = 13.sp)
+            }
+        }
+        item {
+            Panel {
+                Text("Understanding commands", color = HexText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "How should I understand what you say after “Hey Hex”?",
+                    color = HexMuted,
+                    fontSize = 13.sp,
+                )
+                val useGoogle = engine == "google" && googleAvailable
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceCard(
+                        title = "Accurate",
+                        caption = if (googleAvailable) "Phone speech service" else "Not on this phone",
+                        selected = useGoogle,
+                        enabled = googleAvailable,
+                        modifier = Modifier.weight(1f),
+                    ) { onEngine("google") }
+                    ChoiceCard(
+                        title = "Offline",
+                        caption = "Private, less accurate",
+                        selected = !useGoogle,
+                        enabled = true,
+                        modifier = Modifier.weight(1f),
+                    ) { onEngine("offline") }
+                }
+                Text(
+                    text = if (useGoogle) {
+                        "Listening for “Hey Hex” always stays on your phone. Only the command you say afterwards goes to your phone's speech service, which is usually Google's."
+                    } else {
+                        "Everything stays on your phone. Understanding is less accurate, so speak clearly."
+                    },
+                    color = HexMuted,
+                    fontSize = 12.sp,
+                )
             }
         }
         items(perms.filter { it.essential }) { PermRow(it) }

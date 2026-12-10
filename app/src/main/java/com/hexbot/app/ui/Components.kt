@@ -102,6 +102,36 @@ fun ActionPill(text: String, onClick: () -> Unit) {
     )
 }
 
+/** One choice in a two-way selector. */
+@Composable
+fun ChoiceCard(
+    title: String,
+    caption: String,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(if (selected) HexRedDeep else HexSurface2)
+            .border(1.dp, if (selected) HexRed else HexLine, shape)
+            .clickable(enabled = enabled) { onClick() }
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            title,
+            color = if (enabled) HexText else HexMuted,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(caption, color = HexMuted, fontSize = 12.sp)
+    }
+}
+
 @Composable
 fun PermRow(p: Perm) {
     Panel {

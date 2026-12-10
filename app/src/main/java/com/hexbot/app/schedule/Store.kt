@@ -52,6 +52,13 @@ class Store(context: Context) {
         return gone
     }
 
+    /** How commands are understood after "Hey Hex": "google" (accurate) or "offline" (private). */
+    var engine: String
+        get() = prefs.getString("engine", "google") ?: "google"
+        set(value) {
+            prefs.edit().putString("engine", value).apply()
+        }
+
     // ---- "Training": things HexBot learns about you ----
 
     @Synchronized

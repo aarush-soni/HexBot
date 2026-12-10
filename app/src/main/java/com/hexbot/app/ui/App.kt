@@ -45,6 +45,7 @@ import com.hexbot.app.brain.Executor
 import com.hexbot.app.schedule.Reminder
 import com.hexbot.app.schedule.Scheduler
 import com.hexbot.app.schedule.Store
+import com.hexbot.app.voice.CommandRecognizer
 import com.hexbot.app.voice.ModelManager
 import com.hexbot.app.voice.Speaker
 import com.hexbot.app.voice.VoiceState
@@ -166,6 +167,8 @@ fun HexApp(resumeTick: Int) {
     }
 
     val store = remember { Store(ctx) }
+    var engine by remember { mutableStateOf(store.engine) }
+    val googleAvailable = remember { CommandRecognizer.available(ctx) }
 
     Crossfade(targetState = showSplash, animationSpec = tween(500), label = "root") { splash ->
         if (splash) {
@@ -209,6 +212,12 @@ fun HexApp(resumeTick: Int) {
                             progress = progress,
                             downloadError = downloadError,
                             onDownload = download,
+                            engine = engine,
+                            googleAvailable = googleAvailable,
+                            onEngine = { choice ->
+                                engine = choice
+                                store.engine = choice
+                            },
                         )
                     }
                 }

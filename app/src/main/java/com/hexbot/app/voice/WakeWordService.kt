@@ -11,11 +11,15 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.IBinder
+import android.os.VibrationEffect
+import android.os.Vibrator
 import androidx.core.content.ContextCompat
 import com.hexbot.app.HexLog
+import com.hexbot.app.brain.Command
 import com.hexbot.app.brain.CommandParser
 import com.hexbot.app.brain.Executor
 import com.hexbot.app.schedule.HexNotifications
+import com.hexbot.app.schedule.Store
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,12 +35,21 @@ import org.vosk.Model
 import org.vosk.Recognizer
 
 /**
- * Always-on listener. Audio is recognized on the phone (offline) and thrown away.
- * Only text that starts with "Hey Hex" / "Hex" is acted on.
+ * Always-on listener, in two parts that share one microphone stream:
+ *
+ *  1. A "wake" recognizer that can ONLY hear a few phrases ("hey hex" and sound-alikes). Because its
+ *     vocabulary is tiny, it is far more reliable than a general recognizer for this one job.
+ *  2. A normal offline recognizer, used for commands said in the same breath ("Hey Hex, set an alarm")
+ *     and as the offline fallback.
+ *
+ * When you say "Hey Hex" and then pause, HexBot hands the microphone to the phone's speech service
+ * for the command (more accurate). All audio from the always-on part is processed on the phone and discarded.
  */
 class WakeWordService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loop: Job? = null
+
+    private class WakeHit(val wakeWords: Int, val hasCommand: Boolean)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -71,6 +84,35 @@ class WakeWordService : Service() {
         VoiceState.status.value = LISTENING
     }
 
+    private fun buzz() {
+        try {
+            getSystemService(Vibrator::class.java)
+                ?.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (e: Exception) {
+            // no vibrator: no problem
+        }
+    }
+
+    private fun textOf(json: String): String = JSONObject(json).optString("text").trim()
+
+    /** Reads what the wake recognizer heard, e.g. "hey hex" or "hey hex [unk] [unk]". */
+    private fun parseWakeHit(text: String): WakeHit? {
+        val tokens = text.split(" ").filter { it.isNotEmpty() }
+        val start = if (tokens.firstOrNull() == "[unk]") 1 else 0
+        val wakeTokens = tokens.drop(start).takeWhile { it != "[unk]" }
+        if (wakeTokens.isEmpty()) return null
+        if (!CommandParser.splitWake(wakeTokens.joinToString(" ")).first) return null
+        val hasCommand = tokens.drop(start + wakeTokens.size).any { it == "[unk]" }
+        return WakeHit(wakeTokens.size, hasCommand)
+    }
+
+    /** The command part of "hey hex set an alarm", even if the wake word itself was misheard. */
+    private fun commandFrom(heard: String, hit: WakeHit): String {
+        val (woke, rest) = CommandParser.splitWake(heard)
+        if (woke) return rest
+        return heard.split(" ").filter { it.isNotEmpty() }.drop(hit.wakeWords).joinToString(" ")
+    }
+
     private suspend fun listen() {
         val ctx = applicationContext
         Speaker.init(ctx)
@@ -82,7 +124,8 @@ class WakeWordService : Service() {
         }
 
         var model: Model? = null
-        var rec: Recognizer? = null
+        var fullRec: Recognizer? = null
+        var wakeRec: Recognizer? = null
         var audio: AudioRecord? = null
         var failure: String? = null
         try {
@@ -90,8 +133,10 @@ class WakeWordService : Service() {
             LibVosk.setLogLevel(LogLevel.WARNINGS)
             val m = Model(ModelManager.dir(ctx).absolutePath)
             model = m
-            val r = Recognizer(m, SAMPLE_RATE.toFloat())
-            rec = r
+            val full = Recognizer(m, SAMPLE_RATE.toFloat())
+            fullRec = full
+            val wake = Recognizer(m, SAMPLE_RATE.toFloat(), WAKE_GRAMMAR)
+            wakeRec = wake
 
             val minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
@@ -112,11 +157,53 @@ class WakeWordService : Service() {
             VoiceState.listening.value = true
             idle()
             HexNotifications.updateForeground(ctx, "Listening for “Hey Hex”")
-            HexLog.add("hex", "I'm listening. Say “Hey Hex” and then a command.")
+            HexLog.add("hex", "I'm listening. Say “Hey Hex”, wait for the buzz, then say your command.")
 
             val buf = ShortArray(1600) // 100 ms of audio
-            var armedUntil = 0L
+            var armedUntil = 0L        // offline two-step: next sentence is the command
             var wasBusy = false
+            var lastTrigger = 0L
+            var fText: String? = null  // latest sentence from the open-vocabulary recognizer
+            var fAt = 0L
+            var gHit: WakeHit? = null  // latest wake phrase from the wake recognizer
+            var gAt = 0L
+
+            /** "Hey Hex" was said on its own. Get the command with the accurate recognizer, or offline. */
+            suspend fun twoStep() {
+                lastTrigger = System.currentTimeMillis()
+                val useGoogle = Store(ctx).engine == "google" && CommandRecognizer.available(ctx)
+                if (useGoogle) {
+                    buzz()
+                    VoiceState.status.value = "Listening for your command…"
+                    VoiceState.caption.value = ""
+                    VoiceState.level.value = 0f
+                    a.stop() // free the microphone for the phone's speech service
+                    val heard = CommandRecognizer.listen(ctx) { VoiceState.caption.value = it }
+                    a.startRecording()
+                    full.reset()
+                    wake.reset()
+                    lastTrigger = System.currentTimeMillis()
+                    when (heard) {
+                        is Heard.Text -> {
+                            VoiceState.caption.value = heard.text
+                            dispatch(heard.text)
+                        }
+                        Heard.Silence -> {
+                            HexLog.add("hex", "I didn't catch that.")
+                            idle()
+                        }
+                        is Heard.Failed -> {
+                            VoiceState.status.value = "Phone speech service unavailable. Using offline mode."
+                            armedUntil = lastTrigger + ARMED_MS
+                            Speaker.say("Yes?")
+                        }
+                    }
+                } else {
+                    armedUntil = lastTrigger + ARMED_MS
+                    VoiceState.status.value = "Yes? I'm listening…"
+                    Speaker.say("Yes?")
+                }
+            }
 
             while (currentCoroutineContext().isActive) {
                 val n = a.read(buf, 0, buf.size)
@@ -129,7 +216,10 @@ class WakeWordService : Service() {
                     continue
                 }
                 if (wasBusy) {
-                    r.reset()
+                    full.reset()
+                    wake.reset()
+                    fText = null
+                    gHit = null
                     wasBusy = false
                     continue
                 }
@@ -143,38 +233,99 @@ class WakeWordService : Service() {
                 val rms = Math.sqrt(sum / n) / 32768.0
                 VoiceState.level.value = (rms * 7.0).coerceIn(0.0, 1.0).toFloat()
 
-                if (armedUntil != 0L && System.currentTimeMillis() > armedUntil) {
+                val now = System.currentTimeMillis()
+                if (armedUntil != 0L && now > armedUntil) {
                     armedUntil = 0L
                     idle()
                 }
 
-                if (!r.acceptWaveForm(buf, n)) {
-                    val partial = JSONObject(r.partialResult).optString("partial").trim()
-                    if (partial.isNotEmpty()) VoiceState.caption.value = partial
+                val fFinal = full.acceptWaveForm(buf, n)
+                val gFinal = wake.acceptWaveForm(buf, n)
+
+                if (fFinal) {
+                    val t = textOf(full.result)
+                    if (t.isNotEmpty()) {
+                        fText = t
+                        fAt = now
+                        VoiceState.caption.value = t
+                    }
+                } else {
+                    val p = JSONObject(full.partialResult).optString("partial").trim()
+                    if (p.isNotEmpty()) VoiceState.caption.value = p
+                }
+                if (gFinal) {
+                    val hit = parseWakeHit(textOf(wake.result))
+                    if (hit != null) {
+                        gHit = hit
+                        gAt = now
+                    }
+                }
+                if (fText != null && now - fAt > 3000) fText = null
+                if (gHit != null && now - gAt > 3000) gHit = null
+
+                val f = fText
+                val g = gHit
+
+                // 1) Offline two-step: the sentence after "Yes?" is the command.
+                if (armedUntil != 0L && f != null && fAt > lastTrigger) {
+                    val (woke, rest) = CommandParser.splitWake(f)
+                    fText = null
+                    gHit = null
+                    if (!(woke && rest.isEmpty())) {
+                        armedUntil = 0L
+                        idle()
+                        dispatch(if (woke) rest else f)
+                    }
                     continue
                 }
 
-                val heard = JSONObject(r.result).optString("text").trim()
-                if (heard.isEmpty()) continue
-                VoiceState.caption.value = heard
+                // Right after a trigger, ignore repeats of the same sentence.
+                if (now - lastTrigger < COOLDOWN_MS) {
+                    gHit = null
+                    if (armedUntil == 0L) fText = null
+                    continue
+                }
 
-                val (woke, rest) = CommandParser.splitWake(heard)
-                val now = System.currentTimeMillis()
-                when {
-                    woke && rest.isEmpty() -> {
-                        armedUntil = now + ARMED_MS
-                        VoiceState.status.value = "Yes? I'm listening…"
-                        Speaker.say("Yes?")
+                // 2) A wake phrase was heard.
+                if (g != null) {
+                    if (!g.hasCommand) {
+                        // just "Hey Hex"
+                        fText = null
+                        gHit = null
+                        twoStep()
+                        continue
                     }
-                    woke -> {
-                        armedUntil = 0L
-                        dispatch(heard)
+                    // "Hey Hex, <command>" in one breath: use the transcript of that same sentence.
+                    if (f != null && Math.abs(fAt - gAt) < 1500) {
+                        fText = null
+                        gHit = null
+                        lastTrigger = now
+                        val cmd = commandFrom(f, g)
+                        if (cmd.isEmpty() || CommandParser.parse(cmd) is Command.Unknown) {
+                            twoStep() // couldn't make sense of it: ask again with the accurate recognizer
+                        } else {
+                            dispatch(cmd)
+                        }
+                        continue
                     }
-                    now < armedUntil -> {
-                        armedUntil = 0L
-                        dispatch(heard)
+                    if (now - gAt > 900) {
+                        gHit = null
+                        twoStep()
+                        continue
                     }
-                    // otherwise: not for us, ignore it
+                } else if (f != null) {
+                    // The wake recognizer missed it, but the general one caught it.
+                    val (woke, rest) = CommandParser.splitWake(f)
+                    if (woke) {
+                        fText = null
+                        if (rest.isEmpty()) {
+                            twoStep()
+                        } else {
+                            lastTrigger = now
+                            dispatch(rest)
+                        }
+                        continue
+                    }
                 }
             }
         } catch (e: Throwable) {
@@ -186,7 +337,8 @@ class WakeWordService : Service() {
             if (failure != null) HexLog.add("hex", failure)
             try { audio?.stop() } catch (e: Exception) { /* already stopped */ }
             audio?.release()
-            rec?.close()
+            wakeRec?.close()
+            fullRec?.close()
             model?.close()
         }
     }
@@ -211,6 +363,11 @@ class WakeWordService : Service() {
         const val LISTENING = "Listening for “Hey Hex”"
         private const val SAMPLE_RATE = 16000
         private const val ARMED_MS = 7000L
+        private const val COOLDOWN_MS = 2500L
+
+        /** The only things the wake recognizer is allowed to hear. Everything else becomes [unk]. */
+        private const val WAKE_GRAMMAR =
+            "[\"hey hex\", \"hey hacks\", \"hey hecks\", \"hey ex\", \"hex\", \"hacks\", \"[unk]\"]"
 
         fun start(ctx: Context): Boolean {
             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
