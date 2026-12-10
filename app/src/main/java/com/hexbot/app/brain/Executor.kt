@@ -179,11 +179,13 @@ class Executor(context: Context) {
 
     private fun findNumber(name: String): String? {
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
-        val phone = ContactsContract.CommonDataKinds.Phone
+        val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+        val numberColumn = ContactsContract.CommonDataKinds.Phone.NUMBER
+        val nameColumn = ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
         ctx.contentResolver.query(
-            phone.CONTENT_URI,
-            arrayOf(phone.NUMBER),
-            "${phone.DISPLAY_NAME} LIKE ?",
+            uri,
+            arrayOf(numberColumn),
+            "$nameColumn LIKE ?",
             arrayOf("%$name%"),
             null,
         )?.use { c ->
