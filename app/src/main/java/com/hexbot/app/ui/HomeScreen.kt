@@ -58,6 +58,8 @@ private val QUICK_COMMANDS = listOf(
     "What time is it",
     "Set alarm for 7 am",
     "Remind me in 10 minutes to stretch",
+    "What's the weather",
+    "Where am I",
     "Volume up",
     "Help",
 )
@@ -75,6 +77,7 @@ fun HomeScreen(
     onOrb: () -> Unit,
     onStep: () -> Unit,
     onRun: (String) -> Unit,
+    pending: Boolean = false,
 ) {
     var input by remember { mutableStateOf("") }
     var inputFocused by remember { mutableStateOf(false) }
@@ -167,6 +170,30 @@ fun HomeScreen(
                 ) {
                     items(log) { line -> Bubble(line) }
                 }
+            }
+        }
+
+        if (pending) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "Yes, send it",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(HexRed)
+                        .clickable { onRun("yes") }.padding(horizontal = 18.dp, vertical = 10.dp),
+                )
+                Text(
+                    "No",
+                    color = HexText,
+                    fontSize = 14.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(HexSurface)
+                        .border(1.dp, HexLine, RoundedCornerShape(50))
+                        .clickable { onRun("no") }.padding(horizontal = 18.dp, vertical = 10.dp),
+                )
             }
         }
 

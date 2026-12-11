@@ -28,15 +28,55 @@ object CommandParser {
     private val CLOSE = re("^(?:please )?(?:close|kill|quit|exit|force stop)\\s+(?:the )?(?:app )?(.+)$")
     private val CALL = re("^(?:please )?(?:call|phone|dial)\\s+(.+)$")
     private val VOLUME = re("\\b(?:volume|mute|unmute|louder|quieter)\\b")
-    private val TOGGLE_NOUN = re("\\b(?:wifi|bluetooth|internet|mobile data|flashlight|torch)\\b")
+    private val TOGGLE_NOUN = re("\\b(?:wifi|bluetooth|internet|mobile data|cellular data|data|airplane mode|aeroplane mode|flight mode|flashlight|torch)\\b")
     private val ON_OFF = re("\\b(?:on|off|enable|disable|disabled|stop)\\b")
     private val OFF_WORD = re("\\b(?:off|disable|disabled|stop)\\b")
     private val NOTIF = re("\\bnotifications?\\b")
     private val NOTIF_ASK = re("\\b(?:read|check|show|any|what|tell|my)\\b")
     private val SEARCH = re(
-        "^(?:search(?: the web)?(?: for| about)?|google|look up|find out|tell me about|" +
-            "who is|who was|what is|what are|what was|define|explain)\\s+(.+)$"
+        "^(?:find out(?: about)?|tell me about|who is|who was|what is|what are|what was|define|explain)\\s+(.+)$"
     )
+    private val WEB = re(
+        "^(?:please )?(?:(?:web )?search(?: the)?(?: web| internet| online)?(?: for| about)?|google|look up|lookup|" +
+            "(?:latest )?news (?:about|on|of)|search news (?:about|on|for))\\s+(.+)$"
+    )
+    private val NEWS = re("^(?:what(?:'s| is) the |tell me the |read the |give me the )?(?:latest |today's |todays )?news(?: today)?$")
+
+    private val WEATHER = re(
+        "\\b(?:weather|forecast|temperature)\\b|\\bis it (?:going to |gonna )?(?:rain|raining|snow|snowing|hot|cold|sunny|cloudy)\\b|" +
+            "\\bwill it (?:rain|snow)\\b|\\bhow (?:hot|cold|warm)\\b"
+    )
+    private val WEATHER_PLACE_IN = re(".*\\b(?:in|at|near|around)\\s+(.+)$")
+    private val WEATHER_PLACE_FOR = re(".*\\b(?:for|of)\\s+(.+)$")
+    private val TRAIL_TIME = re("\\s+(?:today|tomorrow|tonight|now|right now|currently|please|this (?:morning|evening|afternoon)|outside)$")
+    private val HERE = setOf("", "here", "my location", "my current location", "current location", "my city", "my place", "outside",
+        "there", "today", "tomorrow", "tonight", "now", "the", "me", "my area", "this place")
+    private val WHERE_AM_I = re(
+        "\\bwhere (?:am i|are we|i am|we are)\\b|\\b(?:my|current) (?:current )?(?:location|address)\\b|" +
+            "\\bwhere is this(?: place)?\\b|\\b(?:which|what) (?:city|place|area|town) (?:am i|is this|are we)\\b|" +
+            "\\bwhat(?:'s| is) this place\\b"
+    )
+
+    private val YES = setOf("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "send it", "go ahead", "do it",
+        "correct", "yes please", "yes send it", "please do", "sounds good", "absolutely", "affirmative", "right")
+    private val NO = setOf("no", "nope", "nah", "cancel", "don't", "dont", "don't send", "do not send", "stop", "never mind",
+        "nevermind", "no thanks", "negative", "cancel it", "cancel that", "no don't", "no dont")
+
+    private val MSG_START = re("^(?:please )?(whatsapp|sms|text|message|msg|send|email|mail|drop)\\b\\s*(.*)$")
+    private val TRAIL_APP = re("\\s+(?:on|via|through|using|by)\\s+(whatsapp|sms|text|email|mail|gmail)$")
+    private val LEAD_FILLER = re("^(?:(?:a|an|the|new)\\s+|(whatsapp|sms|text|email|mail|gmail|message|msg)\\s+)+")
+    private val MSG_SEP = re(
+        "\\s+(?:saying that|saying|says|say that|say|telling (?:him|her|them)|tell (?:him|her|them)|that says|" +
+            "with the message|with message|and say|and tell (?:him|her|them))\\s+"
+    )
+    private val RECIPIENT_TAIL = re("\\s+(?:a |an )?(?:message|text|msg|mail|email|whatsapp|sms)$|\\s+please$")
+
+    private val EMAIL_RE = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+    private val URL_RE = Regex(
+        "(?i)(?<![@\\w.-])(?:https?://)?(?:[a-z0-9-]+\\.)+(?:com|org|net|in|io|co|edu|gov|info|dev|app|ai|me|tv|uk|us)(?:/\\S*)?"
+    )
+    private val SUMMARIZE_VERB = re("^(?:please )?(?:summari[sz]e|summary of|read|scrape|tell me what(?:'s| is) on|what does)\\b")
+    private val OPEN_VERB = re("^(?:please )?(?:open|go to|visit|browse|launch)\\b")
 
     /**
      * Speech recognizers often hear "hex" as "hacks", "hecks", "hex's"... so compare by sound-alike:
@@ -68,13 +108,21 @@ object CommandParser {
         val t = splitWake(raw).second
         if (t.isEmpty()) return Command.NeedInfo("Yes?")
 
+        if (t in YES) return Command.Confirm(true)
+        if (t in NO) return Command.Confirm(false)
+
         LEARN.find(t)?.let { return Command.Learn(it.groupValues[1].trim(), it.groupValues[2].trim()) }
         if (CANCEL_TT.containsMatchIn(t)) return Command.CancelTimetable
         if (HELP.containsMatchIn(t)) return Command.Help
 
+        message(t.replace("whats app", "whatsapp").replace("e mail", "email"))?.let { return withRawEmail(it, raw) }
+
         if (ALARM.containsMatchIn(t) && !VOLUME_WORD.containsMatchIn(t)) return alarm(t, now)
         if (TIMER.containsMatchIn(t)) return timer(t, now)
         if (REMIND.containsMatchIn(t)) return reminder(t, now)
+
+        if (WEATHER.containsMatchIn(t)) return weather(t)
+        if (WHERE_AM_I.containsMatchIn(t)) return Command.WhereAmI
 
         if (TT_WORD.containsMatchIn(t) || (THEN.containsMatchIn(t) && STUDY.containsMatchIn(t))) {
             val r = TimetableParser.parse(t)
@@ -88,6 +136,8 @@ object CommandParser {
         if (TIME_WORD.containsMatchIn(t) && ASKING.containsMatchIn(t)) return Command.TellTime
         if (DATE_WORD.containsMatchIn(t) && DATE_ASK.containsMatchIn(t)) return Command.TellDate
 
+        urlCommand(raw, t)?.let { return it }
+
         OPEN.find(t)?.let { return Command.OpenApp(it.groupValues[1].trim()) }
         CLOSE.find(t)?.let { return Command.CloseApp(it.groupValues[1].trim()) }
         CALL.find(t)?.let { return Command.Call(it.groupValues[1].trim()) }
@@ -97,6 +147,8 @@ object CommandParser {
         if (VOLUME.containsMatchIn(t)) return volume(t)
         if (NOTIF.containsMatchIn(t) && NOTIF_ASK.containsMatchIn(t)) return Command.ReadNotifications
 
+        if (NEWS.matches(t)) return Command.WebSearch("latest news today")
+        WEB.find(t)?.let { return Command.WebSearch(it.groupValues[1].trim()) }
         SEARCH.find(t)?.let { return Command.Search(it.groupValues[1].trim()) }
 
         return Command.Unknown(t)
@@ -157,12 +209,101 @@ object CommandParser {
     }
 
     private fun toggle(t: String): Command {
+        val data = Regex("\\b(?:mobile|cellular) data\\b|\\bdata\\b").containsMatchIn(t)
         val what = when {
             t.contains("bluetooth") -> Toggleable.BLUETOOTH
             t.contains("flashlight") || t.contains("torch") -> Toggleable.FLASHLIGHT
+            Regex("\\b(?:airplane|aeroplane|flight) mode\\b").containsMatchIn(t) -> Toggleable.AIRPLANE
+            t.contains("wifi") && data -> Toggleable.INTERNET
             t.contains("wifi") -> Toggleable.WIFI
+            data -> Toggleable.DATA
             else -> Toggleable.INTERNET
         }
         return Command.Toggle(what, on = !OFF_WORD.containsMatchIn(t))
+    }
+
+    // ------------------------------------------------------------------ weather, URLs, messages
+
+    private fun weather(t: String): Command {
+        val tomorrow = t.contains("tomorrow")
+        var place = (WEATHER_PLACE_IN.find(t) ?: WEATHER_PLACE_FOR.find(t))?.groupValues?.get(1)?.trim() ?: ""
+        while (TRAIL_TIME.containsMatchIn(place)) place = place.replace(TRAIL_TIME, "").trim()
+        place = place.removePrefix("the ").trim()
+        // "weather for tomorrow in paris" -> the greedy "in" match already handled it; "forecast for tomorrow" -> blank
+        place = place.replace(Regex("^(?:today|tomorrow|tonight)\\s+"), "").trim()
+        return Command.Weather(if (place in HERE) null else place, tomorrow)
+    }
+
+    private fun urlCommand(raw: String, t: String): Command? {
+        val spoken = raw.replace(Regex("(?i)\\s+dot\\s+"), ".")
+        val m = URL_RE.find(spoken) ?: return null
+        val url = m.value.trimEnd('.', ',', '!', '?')
+        val full = if (url.startsWith("http", ignoreCase = true)) url else "https://$url"
+        val tt = Normalizer.normalize(spoken)
+        return when {
+            SUMMARIZE_VERB.containsMatchIn(tt) -> Command.Summarize(full)
+            OPEN_VERB.containsMatchIn(tt) -> Command.OpenUrl(full)
+            else -> null
+        }
+    }
+
+    /** "send hello to mom on whatsapp", "text dad saying I'm late", "email priya", "message to mom"... */
+    private fun message(t: String): Command? {
+        val m = MSG_START.find(t) ?: return null
+        val verb = m.groupValues[1]
+        var rest = m.groupValues[2].trim()
+        var app = when (verb) {
+            "whatsapp" -> MessageApp.WHATSAPP
+            "sms", "text" -> MessageApp.SMS
+            "email", "mail" -> MessageApp.EMAIL
+            else -> MessageApp.ANY
+        }
+        fun appOf(w: String) = when (w) {
+            "whatsapp" -> MessageApp.WHATSAPP
+            "sms", "text" -> MessageApp.SMS
+            "email", "mail", "gmail" -> MessageApp.EMAIL
+            else -> MessageApp.ANY
+        }
+
+        TRAIL_APP.find(rest)?.let {
+            app = appOf(it.groupValues[1])
+            rest = rest.removeRange(it.range).trim()
+        }
+        LEAD_FILLER.find(rest)?.let { f ->
+            val w = Regex("\\b(whatsapp|sms|text|email|mail|gmail)\\b").find(f.value)?.groupValues?.get(1)
+            if (w != null && app == MessageApp.ANY) app = appOf(w)
+            rest = rest.removeRange(f.range).trim()
+        }
+        // "send" on its own (or "send a message") is not enough to be a messaging command.
+        if (verb == "send" && rest.isEmpty()) return null
+
+        var head = rest
+        var body: String? = null
+        val sep = MSG_SEP.find(rest)
+        if (sep != null) {
+            head = rest.substring(0, sep.range.first).trim()
+            body = rest.substring(sep.range.last + 1).trim()
+        } else if (rest.contains(":")) {
+            head = rest.substringBefore(":").trim()
+            body = rest.substringAfter(":").trim()
+        } else if (!rest.startsWith("to ") && rest.contains(" to ")) {
+            body = rest.substring(0, rest.lastIndexOf(" to ")).trim()
+            head = rest.substring(rest.lastIndexOf(" to ") + 4).trim()
+        }
+        if (body != null && sep == null && !rest.contains(":") && verb == "send" && body.isEmpty()) body = null
+
+        var who = head.removePrefix("to ").trim()
+        while (RECIPIENT_TAIL.containsMatchIn(who)) who = who.replace(RECIPIENT_TAIL, "").trim()
+        if (who.isEmpty()) return Command.NeedInfo("Who should I message?")
+
+        val text = body?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() }
+        return Command.SendMessage(app, who, text)
+    }
+
+    private fun withRawEmail(c: Command, raw: String): Command {
+        if (c !is Command.SendMessage) return c
+        val email = EMAIL_RE.find(raw)?.value ?: return c
+        val n = Normalizer.normalize(email)
+        return if (c.to.contains(n)) c.copy(app = MessageApp.EMAIL, to = email) else c
     }
 }

@@ -42,6 +42,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import com.hexbot.app.HexLog
 import com.hexbot.app.brain.Executor
+import com.hexbot.app.brain.Reply
+import com.hexbot.app.phone.LocationHelper
+import com.hexbot.app.phone.PhoneControl
+import com.hexbot.app.brain.Conversation
 import com.hexbot.app.schedule.Reminder
 import com.hexbot.app.schedule.Scheduler
 import com.hexbot.app.schedule.Store
@@ -64,11 +68,11 @@ fun runCommand(ctx: Context, scope: CoroutineScope, text: String) {
             try {
                 Executor(ctx).handle(text)
             } catch (e: Exception) {
-                "Sorry, something went wrong."
+                Reply("Sorry, something went wrong.")
             }
         }
-        HexLog.add("hex", reply)
-        Speaker.say(reply)
+        HexLog.add("hex", reply.text)
+        Speaker.say(reply.speech)
     }
 }
 
@@ -89,6 +93,7 @@ fun HexApp(resumeTick: Int) {
     val progress by ModelManager.progress.collectAsState()
     val downloadError by ModelManager.error.collectAsState()
     val log by HexLog.lines.collectAsState()
+    val pending by Conversation.state.collectAsState()
 
     val entries by produceState<List<Reminder>>(emptyList()) {
         while (true) {
@@ -98,6 +103,12 @@ fun HexApp(resumeTick: Int) {
     }
 
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { localTick++ }
+
+    val askMulti = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        localTick++
+        // Restart the listener so it picks up the location type (weather/where-am-I with the screen off).
+        if (VoiceState.listening.value) WakeWordService.start(ctx)
+    }
 
     fun openSettings(action: String, withPackage: Boolean = false) {
         val i = Intent(action)
@@ -148,6 +159,15 @@ fun HexApp(resumeTick: Int) {
             add(Perm("Phone calls", "Place the call directly instead of opening the dialer", has(ctx, Manifest.permission.CALL_PHONE), false) {
                 askPermission.launch(Manifest.permission.CALL_PHONE)
             })
+            add(Perm("Location", "Weather here and “where am I”", LocationHelper.hasPermission(ctx), false) {
+                askMulti.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            })
+            add(Perm("Send SMS", "Send texts directly after you say yes", has(ctx, Manifest.permission.SEND_SMS), false) {
+                askPermission.launch(Manifest.permission.SEND_SMS)
+            })
+            add(Perm("Phone control", "Flip Wi-Fi, Bluetooth, data, airplane mode; close apps; tap Send", PhoneControl.enabled(ctx), false) {
+                openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            })
             add(Perm("Display over other apps", "Open apps and set Clock alarms while HexBot runs in the background", Settings.canDrawOverlays(ctx), false) {
                 openSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, withPackage = true)
             })
@@ -189,6 +209,7 @@ fun HexApp(resumeTick: Int) {
                             onOrb = { if (listening) WakeWordService.stop(ctx) else WakeWordService.start(ctx) },
                             onStep = onStep,
                             onRun = { text -> runCommand(ctx, scope, text) },
+                            pending = pending != null,
                         )
                         1 -> PlanScreen(
                             entries = entries,
@@ -214,6 +235,7 @@ fun HexApp(resumeTick: Int) {
                             onDownload = download,
                             engine = engine,
                             googleAvailable = googleAvailable,
+                            onOpenAppInfo = { openSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, withPackage = true) },
                             onEngine = { choice ->
                                 engine = choice
                                 store.engine = choice

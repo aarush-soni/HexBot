@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">HexBot</string>
+    <string name="a11y_description">Lets HexBot press buttons for you, only when you give it a command: switch Wi-Fi, Bluetooth, mobile data and airplane mode, force-stop an app, or tap Send on a message you confirmed. It ignores everything else and never reads or stores your screen.</string>
 </resources>

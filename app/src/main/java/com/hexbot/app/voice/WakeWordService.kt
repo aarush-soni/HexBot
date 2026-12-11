@@ -18,6 +18,8 @@ import com.hexbot.app.HexLog
 import com.hexbot.app.brain.Command
 import com.hexbot.app.brain.CommandParser
 import com.hexbot.app.brain.Executor
+import com.hexbot.app.brain.Reply
+import com.hexbot.app.phone.LocationHelper
 import com.hexbot.app.schedule.HexNotifications
 import com.hexbot.app.schedule.Store
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +51,10 @@ class WakeWordService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loop: Job? = null
 
+    /** Set when HexBot just asked a question (yes/no, "what should it say?"), so it listens again without "Hey Hex". */
+    @Volatile private var followUp = false
+    @Volatile private var followUpAt = 0L
+
     private class WakeHit(val wakeWords: Int, val hasCommand: Boolean)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -61,7 +67,11 @@ class WakeWordService : Service() {
         HexNotifications.ensureChannels(this)
         val n = HexNotifications.foreground(this, "Starting…")
         if (Build.VERSION.SDK_INT >= 30) {
-            startForeground(HexNotifications.ID_SERVICE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            // The location type lets "what's the weather here" work while the screen is off.
+            // Android 14 refuses it unless location permission is already granted, so only add it then.
+            if (LocationHelper.hasPermission(this)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            startForeground(HexNotifications.ID_SERVICE, n, type)
         } else {
             startForeground(HexNotifications.ID_SERVICE, n)
         }
@@ -169,7 +179,7 @@ class WakeWordService : Service() {
             var gAt = 0L
 
             /** "Hey Hex" was said on its own. Get the command with the accurate recognizer, or offline. */
-            suspend fun twoStep() {
+            suspend fun twoStep(isFollowUp: Boolean = false) {
                 lastTrigger = System.currentTimeMillis()
                 val useGoogle = Store(ctx).engine == "google" && CommandRecognizer.available(ctx)
                 if (useGoogle) {
@@ -195,13 +205,13 @@ class WakeWordService : Service() {
                         is Heard.Failed -> {
                             VoiceState.status.value = "Phone speech service unavailable. Using offline mode."
                             armedUntil = lastTrigger + ARMED_MS
-                            Speaker.say("Yes?")
+                            if (!isFollowUp) Speaker.say("Yes?")
                         }
                     }
                 } else {
                     armedUntil = lastTrigger + ARMED_MS
                     VoiceState.status.value = "Yes? I'm listening…"
-                    Speaker.say("Yes?")
+                    if (!isFollowUp) Speaker.say("Yes?")
                 }
             }
 
@@ -221,6 +231,19 @@ class WakeWordService : Service() {
                     fText = null
                     gHit = null
                     wasBusy = false
+                    if (followUp) {
+                        followUp = false
+                        twoStep(isFollowUp = true) // answer to HexBot's question: no "Hey Hex" needed
+                    }
+                    continue
+                }
+
+                // Safety net: if the "I asked a question" speech was too short to notice, still listen for the answer.
+                if (followUp && System.currentTimeMillis() - followUpAt > 3500) {
+                    followUp = false
+                    full.reset()
+                    wake.reset()
+                    twoStep(isFollowUp = true)
                     continue
                 }
 
@@ -350,10 +373,12 @@ class WakeWordService : Service() {
             val reply = try {
                 Executor(applicationContext).handle(heard)
             } catch (e: Exception) {
-                "Sorry, something went wrong."
+                Reply("Sorry, something went wrong.")
             }
-            HexLog.add("hex", reply)
-            Speaker.say(reply)
+            HexLog.add("hex", reply.text)
+            followUp = reply.expectReply
+            followUpAt = System.currentTimeMillis()
+            Speaker.say(reply.speech)
             if (VoiceState.listening.value) idle()
         }
     }

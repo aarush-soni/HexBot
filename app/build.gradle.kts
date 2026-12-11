@@ -11,8 +11,8 @@ android {
         applicationId = "com.hexbot.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
 
     // Optional stable signing key. It is read from environment variables, which GitHub
@@ -77,4 +77,7 @@ dependencies {
     // Offline speech recognition (Apache 2.0, no API key needed)
     implementation("com.alphacephei:vosk-android:0.3.47")
     implementation("net.java.dev.jna:jna:5.13.0@aar")
+
+    // Reads web pages for search and summaries (MIT, no API key)
+    implementation("org.jsoup:jsoup:1.17.2")
 }

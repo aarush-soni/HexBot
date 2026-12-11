@@ -7,7 +7,7 @@
 
 ---
 
-## What works in v0.1
+## What works in v0.4
 
 | Say… | What happens |
 |---|---|
@@ -23,7 +23,14 @@
 | `Hex, volume up / down / mute / set volume to 50` | Volume control |
 | `Hex, turn on the flashlight` | Flashlight |
 | `Hex, read my notifications` | Reads the latest ones aloud |
-| `Hex, search for black holes` | Short summary from Wikipedia |
+| `Hex, who is Abdul Kalam` | Short summary from Wikipedia |
+| `Hex, search the web for best laptops` / `what's the news` | Searches DuckDuckGo, reads the top page, tells you the gist |
+| `Hex, summarize bbc.com` | Reads that page and summarizes it |
+| `Hex, what's the weather` / `weather in Paris tomorrow` | Weather for a named place, or **where you are** if you name none |
+| `Hex, where am I` | Tells you your street, area and city |
+| `Hex, send a WhatsApp to Mom saying I'll be late` | Asks “Send …? yes/no”, then sends (WhatsApp, SMS or email) |
+| `Hex, turn off Wi-Fi` / `Bluetooth` / `mobile data` / `airplane mode` | Flips it through **Phone control** |
+| `Hex, close Instagram` | Force-stops the app through **Phone control** |
 | `Hex, remember that mom means Priya Sharma` | Learns nicknames for apps and contacts |
 
 Say **“Hey Hex”**, wait for the short buzz, then say your command. (Saying it all in one breath also works, but
@@ -49,24 +56,44 @@ Open the **Home** tab and look at the orb while you speak:
   other app (a call, a recorder, another assistant) is using it, and that the status says *Listening*.
 * **The status shows an error** → send that text to Claude.
 
-### Not possible or not done yet (and why)
+### Phone control (Wi-Fi, Bluetooth, data, airplane mode, closing apps, tapping Send)
+
+Assistants like Gemini can switch these because they are built into the phone's system. Android doesn't give that power
+to apps you install. HexBot works around it with an **Accessibility service**: it opens the right Settings page and
+presses the switch, like a finger would. It is switched on once, by you:
+
+1. Settings → Apps → HexBot → ⋮ (top right) → **Allow restricted settings** (Android 13+ requires this for apps installed outside the Play Store).
+2. Settings → Accessibility → HexBot → turn on.
+
+The service **ignores every screen event unless a command you just gave needs it**, and never reads, stores or sends your screen.
+Limits: it matches English button labels, and phone makers (Samsung, Xiaomi…) lay Settings out differently, so it is best-effort.
+If it can't find a switch it tells you and leaves the Settings page open. Google Play restricts Accessibility apps, so this
+feature is for GitHub distribution; a Play version would need it changed or removed.
+
+### Messages
+
+HexBot **always asks before sending** (“Send … to Mom on WhatsApp?”) because speech recognition can mishear names.
+WhatsApp and email open with the message filled in, and Phone control taps Send. SMS is sent directly if you allow SMS in Setup.
+Say `send a message to Mom` and it will ask what to say.
+
+### Not possible or not done yet
 
 | Feature | Status |
 |---|---|
-| Turn Wi-Fi / Bluetooth / mobile data on or off | **Android blocks this for normal apps (Android 10+).** HexBot opens the right settings panel instead |
-| Force-close other apps | **Android blocks this.** HexBot opens the app's info page, where you tap *Force stop* |
-| Send WhatsApp / Gmail messages | Next step. It will open the chat with your message pre-filled |
 | Smarter “understanding” (LLM) | Next step. See *Keys & privacy* below |
+| Cancel a single alarm by voice | Not yet |
 | Restart listening after phone reboot | Android 14+ doesn't allow a microphone service to start from the background, so open HexBot once after a reboot |
 
 ## Keys & privacy
 
 * **There are no API keys, passwords or tokens in this repo.** Speech recognition runs on the phone
-  ([Vosk](https://alphacephei.com/vosk/), Apache-2.0). Search uses Wikipedia's free public API.
+  ([Vosk](https://alphacephei.com/vosk/), Apache-2.0). Lookups use free public services that need no key: Wikipedia, DuckDuckGo (web search), Open-Meteo (weather; free for non-commercial use) and OpenStreetMap Nominatim (place names, backup only).
 * Listening for “Hey Hex” happens fully on the device. The audio is processed and thrown away.
 * After the wake word, the command you speak is understood by your **phone's own speech service** (usually Google's)
   because it is much more accurate than an offline model. This needs no API key. If you prefer everything to stay on the
   phone, choose **Offline** under Setup → Understanding commands.
+* Your location is used only when you ask for weather or “where am I”. It is never stored. Place names come from Android's own geocoder, with OpenStreetMap as backup.
+* Web search, page summaries and weather contact those sites directly from your phone, only when you ask.
 * Reminders and nicknames are stored only on your phone.
 * If a feature later needs a secret key (for example an AI model API), it goes on a small server that
   holds the key. It is **never** put inside the app, because anything inside an APK can be extracted.
@@ -152,7 +179,8 @@ The first build signed with your key still needs the old HexBot uninstalled once
 
 ```
 app/src/main/java/com/hexbot/app/
-  brain/      CommandParser, TimeParser, TimetableParser, Normalizer (pure Kotlin) + Executor (does the work)
+  brain/      CommandParser, TimeParser, TimetableParser, Normalizer, Summarizer, WeatherCodes (pure Kotlin) + Executor, Messenger, WebScraper, WeatherService (do the work)
+  phone/      HexAccessibilityService + PhoneControl (switches, force stop, tap Send), LocationHelper
   voice/      WakeWordService (always-listening), Speaker (voice), ModelManager, NotificationReader
   schedule/   Alarms, reminders, timetable storage and notifications
   ui/         MainActivity (Jetpack Compose)
@@ -160,10 +188,10 @@ app/src/main/java/com/hexbot/app/
 
 ## Roadmap
 
-- [ ] WhatsApp and Gmail messages (pre-filled, one tap to send)
+- [x] WhatsApp, SMS and email messages, weather, location, web search
 - [ ] Full-screen alarm screen and snooze
 - [ ] Cancel or list alarms by voice
-- [ ] Follow-up questions (“Remind you when?” → “5 pm”)
+- [ ] More follow-up questions (“Remind you when?” → “5 pm”)
 - [ ] Smarter understanding and summaries through a tiny key-holding backend
 - [ ] Better wake word (dedicated detector instead of full speech recognition)
 - [ ] Play Store release (signed AAB)

@@ -30,6 +30,7 @@ fun SetupScreen(
     engine: String,
     googleAvailable: Boolean,
     onEngine: (String) -> Unit,
+    onOpenAppInfo: () -> Unit = {},
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -106,13 +107,26 @@ fun SetupScreen(
         item { SectionLabel("Optional features") }
         items(perms.filter { !it.essential }) { PermRow(it) }
 
+        item {
+            Panel {
+                Text("About Phone control", color = HexText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Android doesn't let normal apps flip Wi-Fi, Bluetooth or mobile data. Phone control works around that by pressing the buttons in Settings for you, only when you ask. " +
+                        "On Android 13 and newer, first open HexBot's App info, tap the ⋮ menu and choose “Allow restricted settings”. Then switch on HexBot in Accessibility settings.",
+                    color = HexMuted,
+                    fontSize = 13.sp,
+                )
+                ActionPill("Open HexBot app info", onOpenAppInfo)
+            }
+        }
+
         item { SectionLabel("About") }
         item {
             Panel {
-                Text("HexBot 0.2.0", color = HexText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("HexBot 0.4.0", color = HexText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     "Speech is recognized on your phone and the audio is thrown away. Only sentences that start with “Hey Hex” are acted on. " +
-                        "Your reminders and nicknames stay on this device. The only thing that goes online is a search, which asks Wikipedia.",
+                        "Your reminders and nicknames stay on this device. Things that go online only when you ask: searches and page summaries (Wikipedia, DuckDuckGo and the page itself), weather (Open-Meteo), and place names for your location (Android, or OpenStreetMap as backup). No account, no tracking, no keys.",
                     color = HexMuted,
                     fontSize = 13.sp,
                 )

@@ -39,7 +39,7 @@ private val SKILLS = listOf(
     ),
     Skill(
         "Time & info", "Quick answers.",
-        listOf("What time is it", "What's the date", "Search for black holes"),
+        listOf("What time is it", "What's the date", "Who is Abdul Kalam", "Search the web for best laptops", "What's the news"),
     ),
     Skill(
         "Apps & calls", "Opens apps and calls people from your contacts.",
@@ -48,6 +48,22 @@ private val SKILLS = listOf(
     Skill(
         "Your phone", "Volume, flashlight and notifications.",
         listOf("Volume up", "Set volume to 50 percent", "Turn on the flashlight", "Read my notifications"),
+    ),
+    Skill(
+        "Switches", "Needs Phone control in Setup.",
+        listOf("Turn off Wi-Fi", "Turn on Bluetooth", "Turn off mobile data", "Turn on airplane mode", "Close Instagram"),
+    ),
+    Skill(
+        "Messages", "I always ask before sending. WhatsApp, SMS or email.",
+        listOf("Send a WhatsApp to Mom saying I'll be late", "Text Rahul saying call me", "Send a message to Dad", "Email john@example.com saying hello"),
+    ),
+    Skill(
+        "Weather & location", "No place means where you are right now.",
+        listOf("What's the weather", "Weather in Paris tomorrow", "Where am I", "Is it going to rain in Goa"),
+    ),
+    Skill(
+        "Web pages", "I read the page and tell you the gist.",
+        listOf("Summarize bbc.com", "Look up latest ISRO news"),
     ),
 )
 

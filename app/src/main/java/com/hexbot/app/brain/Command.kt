@@ -17,7 +17,17 @@ sealed interface Command {
         val stream: AudioStream = AudioStream.MEDIA,
     ) : Command
     data class Toggle(val what: Toggleable, val on: Boolean) : Command
+    /** Wikipedia-first lookup ("who is...", "what is..."), falls back to the web. */
     data class Search(val query: String) : Command
+    /** Real web search + page scrape + short summary. */
+    data class WebSearch(val query: String) : Command
+    data class Summarize(val url: String) : Command
+    data class OpenUrl(val url: String) : Command
+    data class Weather(val place: String?, val tomorrow: Boolean = false) : Command
+    data object WhereAmI : Command
+    /** text == null means "I know who to message, but not what to say yet". */
+    data class SendMessage(val app: MessageApp, val to: String, val text: String?) : Command
+    data class Confirm(val yes: Boolean) : Command
     data object ReadNotifications : Command
     data class Learn(val alias: String, val target: String) : Command
     data object Help : Command
@@ -32,4 +42,6 @@ enum class VolumeAction { UP, DOWN, MUTE, UNMUTE, MAX, SET }
 
 enum class AudioStream { MEDIA, RING, ALARM, NOTIFICATION }
 
-enum class Toggleable { WIFI, BLUETOOTH, INTERNET, FLASHLIGHT }
+enum class Toggleable { WIFI, BLUETOOTH, DATA, AIRPLANE, INTERNET, FLASHLIGHT }
+
+enum class MessageApp { ANY, WHATSAPP, SMS, EMAIL }

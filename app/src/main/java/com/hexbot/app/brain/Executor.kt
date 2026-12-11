@@ -13,6 +13,8 @@ import android.provider.ContactsContract
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.hexbot.app.AppState
+import com.hexbot.app.phone.LocationHelper
+import com.hexbot.app.phone.PhoneControl
 import com.hexbot.app.schedule.Reminder
 import com.hexbot.app.schedule.Scheduler
 import com.hexbot.app.schedule.Store
@@ -20,8 +22,6 @@ import com.hexbot.app.voice.NotificationReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
@@ -34,7 +34,33 @@ class Executor(context: Context) {
     private val ctx = context.applicationContext
     private val store = Store(ctx)
 
-    suspend fun handle(raw: String): String = run(resolveAliases(CommandParser.parse(raw)))
+    private val messenger = Messenger(ctx)
+
+    suspend fun handle(raw: String): Reply {
+        val pending = Conversation.take()
+        if (pending != null) {
+            val parsed = CommandParser.parse(raw)
+            when (pending) {
+                is Conversation.ConfirmSend -> {
+                    if (parsed is Command.Confirm) {
+                        return if (parsed.yes) messenger.send(pending) else Reply("Okay, I won't send it.")
+                    }
+                    // Something else was said: forget the message and carry out the new command.
+                }
+                is Conversation.AwaitingBody -> {
+                    if (parsed is Command.Confirm && !parsed.yes) return Reply("Okay, cancelled.")
+                    val body = CommandParser.splitWake(raw).second
+                    if (body.isBlank()) {
+                        Conversation.set(pending.copy(expiresAt = Conversation.expiry()))
+                        return Reply("What should it say?", expectReply = true)
+                    }
+                    return messenger.confirm(pending.app, pending.recipient, body.replaceFirstChar { it.uppercase() })
+                }
+            }
+            return run(resolveAliases(parsed))
+        }
+        return run(resolveAliases(CommandParser.parse(raw)))
+    }
 
     private fun resolveAliases(c: Command): Command {
         val a = store.aliases()
@@ -42,31 +68,42 @@ class Executor(context: Context) {
             is Command.OpenApp -> Command.OpenApp(a[c.name.lowercase()] ?: c.name)
             is Command.CloseApp -> Command.CloseApp(a[c.name.lowercase()] ?: c.name)
             is Command.Call -> Command.Call(a[c.who.lowercase()] ?: c.who)
+            is Command.SendMessage -> c.copy(to = a[c.to.lowercase()] ?: c.to)
             else -> c
         }
     }
 
-    suspend fun run(c: Command): String = when (c) {
-        is Command.SetAlarm -> setAlarm(c)
-        is Command.SetReminder -> setReminder(c)
-        is Command.Timetable -> timetable(c)
-        Command.CancelTimetable -> cancelTimetable()
-        Command.TellTime -> "It's " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("h:mm a"))
-        Command.TellDate -> "Today is " + LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy"))
-        is Command.OpenApp -> openApp(c.name)
-        is Command.CloseApp -> closeApp(c.name)
-        is Command.Call -> call(c.who)
-        is Command.Volume -> volume(c)
-        is Command.Toggle -> toggle(c)
+    suspend fun run(c: Command): Reply = when (c) {
+        is Command.SetAlarm -> Reply(setAlarm(c))
+        is Command.SetReminder -> Reply(setReminder(c))
+        is Command.Timetable -> Reply(timetable(c))
+        Command.CancelTimetable -> Reply(cancelTimetable())
+        Command.TellTime -> Reply("It's " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("h:mm a")))
+        Command.TellDate -> Reply("Today is " + LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy")))
+        is Command.OpenApp -> Reply(openApp(c.name))
+        is Command.CloseApp -> Reply(closeApp(c.name))
+        is Command.Call -> Reply(call(c.who))
+        is Command.Volume -> Reply(volume(c))
+        is Command.Toggle -> Reply(toggle(c))
         is Command.Search -> search(c.query)
-        Command.ReadNotifications -> readNotifications()
+        is Command.WebSearch -> webSearch(c.query)
+        is Command.Summarize -> summarize(c.url)
+        is Command.OpenUrl -> {
+            startNewTask(Intent(Intent.ACTION_VIEW, Uri.parse(c.url)))
+            Reply("Opening ${Links.host(c.url)}." + overlayHint())
+        }
+        is Command.Weather -> weather(c)
+        Command.WhereAmI -> whereAmI()
+        is Command.SendMessage -> messenger.prepare(c)
+        is Command.Confirm -> Reply(if (c.yes) "Yes to what? I'm not waiting on anything." else "Okay.")
+        Command.ReadNotifications -> Reply(readNotifications())
         is Command.Learn -> {
             store.putAlias(c.alias, c.target)
-            "Got it. When you say ${c.alias}, I'll use ${c.target}."
+            Reply("Got it. When you say ${c.alias}, I'll use ${c.target}.")
         }
-        Command.Help -> HELP
-        is Command.NeedInfo -> c.question
-        is Command.Unknown -> "Sorry, I didn't get that. Say help to hear what I can do."
+        Command.Help -> Reply(HELP)
+        is Command.NeedInfo -> Reply(c.question)
+        is Command.Unknown -> Reply("Sorry, I didn't get that. Say help to hear what I can do.")
     }
 
     // ------------------------------------------------------------------ alarms & reminders
@@ -194,12 +231,10 @@ class Executor(context: Context) {
         return "Opening ${app.first}." + overlayHint()
     }
 
-    private fun closeApp(name: String): String {
+    private suspend fun closeApp(name: String): String {
         val app = findApp(name) ?: return "I couldn't find an app called $name."
-        startNewTask(
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.second}"))
-        )
-        return "Android doesn't let apps close other apps. I opened ${app.first}'s info page. Tap Force stop."
+        if (app.second == ctx.packageName) return "I'd rather not close myself. Use the Stop button on the home screen."
+        return PhoneControl.forceStop(ctx, app.second, app.first)
     }
 
     // ------------------------------------------------------------------ calls
@@ -278,17 +313,8 @@ class Executor(context: Context) {
         }
     }
 
-    private fun toggle(c: Command.Toggle): String = when (c.what) {
-        Toggleable.FLASHLIGHT -> flashlight(c.on)
-        Toggleable.BLUETOOTH -> {
-            startNewTask(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-            "Android doesn't let apps switch Bluetooth. I opened Bluetooth settings for you." + overlayHint()
-        }
-        Toggleable.WIFI, Toggleable.INTERNET -> {
-            startNewTask(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
-            "Android doesn't let apps switch Wi-Fi or data. I opened the internet panel for you." + overlayHint()
-        }
-    }
+    private suspend fun toggle(c: Command.Toggle): String =
+        if (c.what == Toggleable.FLASHLIGHT) flashlight(c.on) else PhoneControl.toggle(ctx, c.what, c.on)
 
     private fun flashlight(on: Boolean): String {
         return try {
@@ -316,50 +342,107 @@ class Executor(context: Context) {
         return "You have $n recent notification${if (n == 1) "" else "s"}. " + list.joinToString(". ")
     }
 
-    // ------------------------------------------------------------------ internet search (no API key)
+    // ------------------------------------------------------------------ internet (no API keys)
 
-    private fun http(url: String): String {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
-            readTimeout = 10_000
-            setRequestProperty("User-Agent", "HexBot/0.1 (open-source Android assistant)")
-        }
-        return conn.inputStream.bufferedReader().use { it.readText() }
-    }
+    private fun short(text: String, sentences: Int) = text
+        .replace(Regex("\\s*\\([^)]*\\)"), "")
+        .split(Regex("(?<=[.!?])\\s+"))
+        .take(sentences)
+        .joinToString(" ")
 
-    private suspend fun search(query: String): String = withContext(Dispatchers.IO) {
+    /** "Who is / what is …": Wikipedia first, then a real web search. */
+    private suspend fun search(query: String): Reply = withContext(Dispatchers.IO) {
         try {
             val q = URLEncoder.encode(query, "UTF-8")
             val found = JSONObject(
-                http("https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=$q&srlimit=1&format=json")
+                Net.get("https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=$q&srlimit=1&format=json")
             ).getJSONObject("query").getJSONArray("search")
-            if (found.length() == 0) return@withContext webFallback(query)
+            if (found.length() == 0) return@withContext webSearch(query)
 
             val title = found.getJSONObject(0).getString("title")
             val slug = URLEncoder.encode(title.replace(' ', '_'), "UTF-8")
-            val extract = JSONObject(http("https://en.wikipedia.org/api/rest_v1/page/summary/$slug"))
-                .optString("extract")
-            if (extract.isBlank()) return@withContext webFallback(query)
-
-            val short = extract
-                .replace(Regex("\\s*\\([^)]*\\)"), "")
-                .split(Regex("(?<=[.!?])\\s+"))
-                .take(2)
-                .joinToString(" ")
-            "Here's what I found about $title: $short"
+            val extract = JSONObject(Net.get("https://en.wikipedia.org/api/rest_v1/page/summary/$slug")).optString("extract")
+            if (extract.isBlank()) return@withContext webSearch(query)
+            Reply("Here's what I found about $title: ${short(extract, 2)}")
         } catch (e: Exception) {
-            webFallback(query)
+            webSearch(query)
         }
     }
 
-    private fun webFallback(query: String): String {
+    /** Searches the web, opens the best pages, and tells you the gist. */
+    private suspend fun webSearch(query: String): Reply = withContext(Dispatchers.IO) {
+        val hits = try { WebScraper.search(query) } catch (e: Exception) { emptyList() }
+        if (hits.isEmpty()) return@withContext webFallback(query)
+
+        for (hit in hits.filter { !Links.skippable(it.url) }.take(3)) {
+            val page = try { WebScraper.read(hit.url) } catch (e: Exception) { null } ?: continue
+            val gist = Summarizer.summarize(page.text, 3)
+            if (gist.length < 120) continue
+            val host = Links.host(hit.url)
+            val others = hits.filter { it.url != hit.url }.take(2).joinToString("\n") { "• ${it.title} (${Links.host(it.url)})" }
+            return@withContext Reply(
+                text = "From $host: $gist\n\nSource: ${hit.url}" + if (others.isNotEmpty()) "\n\nAlso:\n$others" else "",
+                speech = "According to $host: $gist",
+            )
+        }
+        val snippets = hits.take(3).map { it.snippet }.filter { it.isNotBlank() }
+        if (snippets.isEmpty()) return@withContext webFallback(query)
+        Reply(
+            text = snippets.joinToString(" ") + "\n\nSource: ${hits.first().url}",
+            speech = "Here's what the web says: " + snippets.first(),
+        )
+    }
+
+    private suspend fun summarize(url: String): Reply = withContext(Dispatchers.IO) {
+        try {
+            val page = WebScraper.read(url)
+            val gist = Summarizer.summarize(page.text, 4)
+            if (gist.isBlank()) return@withContext Reply("I opened ${Links.host(url)} but couldn't find readable text on it.")
+            val title = page.title.ifBlank { Links.host(url) }
+            Reply(text = "$title\n\n$gist", speech = "Here's the gist of $title: $gist")
+        } catch (e: Exception) {
+            Reply("I couldn't read that page.")
+        }
+    }
+
+    private fun webFallback(query: String): Reply {
         startNewTask(Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=" + Uri.encode(query))))
-        return "I couldn't find a quick answer, so I opened a web search for $query."
+        return Reply("I couldn't read results myself, so I opened a web search for $query.")
+    }
+
+    // ------------------------------------------------------------------ weather & location
+
+    private suspend fun weather(c: Command.Weather): Reply = withContext(Dispatchers.IO) {
+        try {
+            val spot: WeatherService.Spot = if (c.place != null) {
+                WeatherService.geocode(c.place) ?: return@withContext Reply("I couldn't find a place called ${c.place}.")
+            } else {
+                val loc = LocationHelper.current(ctx) ?: return@withContext Reply(LocationHelper.problem(ctx))
+                val name = LocationHelper.describe(ctx, loc.latitude, loc.longitude)?.city ?: "your location"
+                WeatherService.Spot(name, loc.latitude, loc.longitude)
+            }
+            Reply(WeatherService.forecast(spot, c.tomorrow))
+        } catch (e: Exception) {
+            Reply("I couldn't get the weather. Check your internet connection and try again.")
+        }
+    }
+
+    private suspend fun whereAmI(): Reply = withContext(Dispatchers.IO) {
+        val loc = LocationHelper.current(ctx) ?: return@withContext Reply(LocationHelper.problem(ctx))
+        val place = LocationHelper.describe(ctx, loc.latitude, loc.longitude)
+        val coords = String.format(java.util.Locale.US, "%.5f, %.5f", loc.latitude, loc.longitude)
+        val accuracy = if (loc.hasAccuracy()) " Accuracy is about ${Math.round(loc.accuracy)} metres." else ""
+        if (place == null) {
+            Reply("I know your coordinates ($coords) but couldn't turn them into an address. Check your internet connection.")
+        } else {
+            Reply(text = "You're near ${place.line}.$accuracy\n($coords)", speech = "You're near ${place.line}.$accuracy")
+        }
     }
 
     companion object {
         const val HELP = "I can set alarms and reminders, run a study timetable, tell the time and date, " +
-            "open apps, call contacts, change the volume, use the flashlight, read your notifications, " +
-            "and look things up. Try: Hey Hex, remind me to drink water in ten minutes."
+            "open and close apps, call contacts, send WhatsApp, SMS and email, switch Wi-Fi, Bluetooth, mobile data and airplane mode, " +
+            "change the volume, use the flashlight, read your notifications, tell you the weather, tell you where you are, " +
+            "search the web and summarize pages. Try: Hey Hex, what's the weather."
     }
 }
