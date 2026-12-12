@@ -78,7 +78,8 @@ fun runCommand(ctx: Context, scope: CoroutineScope, text: String) {
 
 @Composable
 fun HexApp(resumeTick: Int) {
-    val honorificStore = remember { Store(LocalContext.current) }
+    val appContext = LocalContext.current
+    val honorificStore = remember { Store(appContext) }
     var honorific by remember { mutableStateOf(honorificStore.honorific) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
