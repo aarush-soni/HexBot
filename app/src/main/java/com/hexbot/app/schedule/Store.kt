@@ -107,6 +107,26 @@ class Store(context: Context) {
             prefs.edit().putBoolean("call_assist", value).apply()
         }
 
+    // ---- optional AI helper (your own key; stays on this phone) ----
+
+    var aiKey: String?
+        get() = prefs.getString("ai_key", null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit().putString("ai_key", value?.trim()).apply()
+        }
+
+    var aiModel: String
+        get() = prefs.getString("ai_model", null)?.takeIf { it.isNotBlank() } ?: "gemini-flash-latest"
+        set(value) {
+            prefs.edit().putString("ai_model", value.trim()).apply()
+        }
+
+    var aiEnabled: Boolean
+        get() = prefs.getBoolean("ai_enabled", true)
+        set(value) {
+            prefs.edit().putBoolean("ai_enabled", value).apply()
+        }
+
     /** How commands are understood after "Hey Hex": "google" (accurate) or "offline" (private). */
     var engine: String
         get() = prefs.getString("engine", "google") ?: "google"

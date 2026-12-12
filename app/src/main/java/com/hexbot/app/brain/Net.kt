@@ -25,4 +25,25 @@ object Net {
             conn.disconnect()
         }
     }
+
+    /** POSTs JSON and returns (status code, response text). Used only for the optional AI helper. */
+    fun postJson(url: String, headers: Map<String, String>, body: String): Pair<Int, String> {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10_000
+            readTimeout = 25_000
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("User-Agent", API_UA)
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code < 400) conn.inputStream else conn.errorStream
+            return code to (stream?.bufferedReader()?.use { it.readText() }.orEmpty())
+        } finally {
+            conn.disconnect()
+        }
+    }
 }

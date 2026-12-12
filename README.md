@@ -32,6 +32,11 @@
 | `Hex, turn off Wi-Fi` / `Bluetooth` / `mobile data` / `airplane mode` | Flips it through **Phone control** (it asks Android for the real state first) |
 | `Hex, call Mom on WhatsApp` / `video call Mom on WhatsApp` | WhatsApp voice or video call |
 | `Hex, play Arijit Singh songs on YouTube` / `search YouTube for lofi beats` | Plays the top video, or shows the results |
+| `Hex, play Kesariya on Spotify` / `play my gym playlist on Spotify` | Asks Spotify to play it |
+| `Hex, play my liked songs` / `play some music` | Liked Songs, or whatever Spotify was playing last |
+| `Hex, pause` / `resume` / `next song` / `previous song` | Controls any music app |
+| *(anything HexBot doesn't understand)* | If you added an AI key (see below), Gemini works out what you meant or answers |
+| `Hex, who made you` / `what version are you` | HexBot tells you it was made by Aarush, and its version |
 | *(a call comes in)* | HexBot says “Incoming call from Mom. Should I pick it up?” — say **yes** to answer, **no** to reject |
 | `Hex, close Instagram` | Force-stops the app through **Phone control** |
 | `Hex, remember that mom means Priya Sharma` | Learns nicknames for apps and contacts |
@@ -57,7 +62,7 @@ Open the **Home** tab and look at the orb while you speak:
   `ModelManager.kt` (`MODEL_URL`).
 * **The bars stay flat** → Android is not giving HexBot the microphone. Check that **Microphone** is on in Setup, that no
   other app (a call, a recorder, another assistant) is using it, and that the status says *Listening*.
-* **The status shows an error** → send that text to Claude.
+* **The status shows an error** → open an issue on GitHub with that text.
 
 ### Phone control (Wi-Fi, Bluetooth, data, airplane mode, closing apps, tapping Send)
 
@@ -102,7 +107,7 @@ Say `send a message to Mom` and it will ask what to say.
 
 | Feature | Status |
 |---|---|
-| Smarter “understanding” (LLM) | Next step. See *Keys & privacy* below |
+| Smarter “understanding” (LLM) | Done: optional AI helper with your own free Gemini key. See *Keys & privacy* below |
 | Cancel a single alarm by voice | Not yet |
 | Restart listening after phone reboot | Android 14+ doesn't allow a microphone service to start from the background, so open HexBot once after a reboot |
 
@@ -117,8 +122,12 @@ Say `send a message to Mom` and it will ask what to say.
 * Your location is used only when you ask for weather or “where am I”. It is never stored. Place names come from Android's own geocoder, with OpenStreetMap as backup.
 * Web search, page summaries and weather contact those sites directly from your phone, only when you ask.
 * Reminders and nicknames are stored only on your phone.
-* If a feature later needs a secret key (for example an AI model API), it goes on a small server that
-  holds the key. It is **never** put inside the app, because anything inside an APK can be extracted.
+* **Optional AI helper (bring your own key):** in Setup you can paste your own free Gemini key from
+  [aistudio.google.com/apikey](https://aistudio.google.com/apikey). The key is saved only on your phone and is never in this repo or the APK.
+  HexBot always tries its own understanding first; only when it doesn't understand are the words you said sent to Google's Gemini service.
+  Leave the key empty and nothing is ever sent. The AI only suggests plain commands, which HexBot still runs through its normal checks
+  (for example, it still asks before sending a message).
+* If a feature ever needs a key that can't be per-user, it goes on a small server that holds the key. It is **never** put inside the app, because anything inside an APK can be extracted.
 * `.gitignore` already blocks `*.jks`, `*.keystore`, `.env`, `local.properties` and similar files. Don't remove those lines.
 
 ## Build it from your phone (no Android Studio needed)
@@ -152,7 +161,7 @@ GitHub builds the APK for you.
    ```
 6. Install `HexBot.apk` (allow “Install unknown apps” for your browser/file manager).
 
-If the build fails, open the failed run, copy the red error lines and send them to Claude to fix.
+If the build fails, open the failed run, copy the red error lines and open an issue on GitHub with them.
 
 ### First run on the phone
 

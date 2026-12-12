@@ -63,9 +63,39 @@ class Executor(context: Context) {
                     return messenger.confirm(pending.app, pending.recipient, body.replaceFirstChar { it.uppercase() })
                 }
             }
-            return run(resolveAliases(parsed))
+            return runOrAsk(raw, parsed)
         }
-        return run(resolveAliases(CommandParser.parse(raw)))
+        return runOrAsk(raw, CommandParser.parse(raw))
+    }
+
+    /** HexBot's own understanding first. Only if it has no idea does the optional AI helper get a go. */
+    private suspend fun runOrAsk(raw: String, parsed: Command): Reply {
+        if (parsed is Command.Unknown) askAi(raw)?.let { return it }
+        return run(resolveAliases(parsed))
+    }
+
+    private suspend fun askAi(raw: String): Reply? {
+        val key = store.aiKey ?: return null
+        if (!store.aiEnabled) return null
+        val said = CommandParser.splitWake(raw).second.ifBlank { raw }
+        return when (val r = withContext(Dispatchers.IO) { AiBrain.ask(key, store.aiModel, said) }) {
+            is AiBrain.Result.Answer -> Reply(r.text)
+            is AiBrain.Result.Failed -> Reply(AiBrain.explain(r.reason))
+            is AiBrain.Result.Commands -> {
+                val replies = ArrayList<Reply>()
+                for (item in r.items) {
+                    val c = resolveAliases(CommandParser.parse(item))
+                    if (c is Command.Unknown) continue
+                    replies += run(c)
+                }
+                if (replies.isEmpty()) null
+                else Reply(
+                    text = replies.joinToString("\n") { it.text },
+                    speech = replies.joinToString(" ") { it.speech },
+                    expectReply = replies.last().expectReply,
+                )
+            }
+        }
     }
 
     private fun resolveAliases(c: Command): Command {
@@ -102,6 +132,8 @@ class Executor(context: Context) {
         is Command.Weather -> weather(c)
         Command.WhereAmI -> whereAmI()
         is Command.About -> about(c.topic)
+        is Command.Spotify -> spotify(c)
+        is Command.Media -> media(c.action)
         is Command.SendMessage -> messenger.prepare(c)
         is Command.Confirm -> Reply(if (c.yes) "Yes to what? I'm not waiting on anything." else "Okay.")
         Command.ReadNotifications -> Reply(readNotifications())
@@ -496,6 +528,80 @@ class Executor(context: Context) {
         )
     }
 
+    // ------------------------------------------------------------------ music (Spotify & media keys)
+
+    private val spotifyPkg = "com.spotify.music"
+
+    private fun mediaKey(code: Int) {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+        am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+    }
+
+    private fun media(a: MediaAction): Reply {
+        when (a) {
+            MediaAction.PLAY -> mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
+            MediaAction.PAUSE -> mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)
+            MediaAction.NEXT -> mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
+            MediaAction.PREVIOUS -> mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        }
+        return Reply(
+            when (a) {
+                MediaAction.PLAY -> "Resuming."
+                MediaAction.PAUSE -> "Paused."
+                MediaAction.NEXT -> "Next song."
+                MediaAction.PREVIOUS -> "Previous song."
+            }
+        )
+    }
+
+    private fun spotifyInstalled() = try {
+        ctx.packageManager.getPackageInfo(spotifyPkg, 0)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun openLikedSongs(): Reply {
+        val svc = com.hexbot.app.phone.HexAccessibilityService.instance
+        svc?.armPlay(spotifyPkg)
+        startNewTask(Intent(Intent.ACTION_VIEW, Uri.parse("spotify:collection:tracks")).setPackage(spotifyPkg))
+        return Reply(
+            if (svc != null) "Opening your Liked Songs on Spotify." + overlayHint()
+            else "Opened your Liked Songs on Spotify. Tap play. (Phone control in Setup can press it for you.)" + overlayHint()
+        )
+    }
+
+    private suspend fun spotify(c: Command.Spotify): Reply {
+        if (!spotifyInstalled()) return Reply("Spotify isn't installed on this phone.")
+        if (c.kind == SpotifyKind.LIKED) return openLikedSongs()
+
+        val q = c.query
+        if (q != null) {
+            val playlist = c.kind == SpotifyKind.PLAYLIST
+            val i = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+                .setPackage(spotifyPkg)
+                .putExtra(
+                    android.provider.MediaStore.EXTRA_MEDIA_FOCUS,
+                    if (playlist) android.provider.MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE else "vnd.android.cursor.item/*",
+                )
+                .putExtra(android.app.SearchManager.QUERY, q)
+            if (playlist) i.putExtra("android.intent.extra.playlist", q)
+            startNewTask(i)
+            return Reply("Asking Spotify to play $q." + overlayHint())
+        }
+
+        // No song named: carry on with whatever was playing last, else Liked Songs.
+        val launch = ctx.packageManager.getLaunchIntentForPackage(spotifyPkg)
+            ?: return Reply("I couldn't open Spotify.")
+        startNewTask(launch)
+        delay(2500)
+        mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
+        delay(1800)
+        val am = ctx.getSystemService(AudioManager::class.java)
+        return if (am.isMusicActive) Reply("Resuming Spotify.") else openLikedSongs()
+    }
+
     // ------------------------------------------------------------------ who HexBot is
 
     private fun myVersion(): String = try {
@@ -508,8 +614,8 @@ class Executor(context: Context) {
         val mine = myVersion()
         when (topic) {
             AboutTopic.CREATOR -> Reply(
-                "I was created by Aarush, with help from Claude, an AI assistant from Anthropic. I'm open source: github.com/aarush-soni/HexBot.",
-                "I was created by Aarush, with help from Claude, an AI assistant from Anthropic. I'm open source on GitHub.",
+                "I was created by Aarush. I'm open source: github.com/aarush-soni/HexBot.",
+                "I was created by Aarush. I'm open source on GitHub.",
             )
             AboutTopic.WHO -> Reply(
                 "I'm HexBot, a free, open-source voice assistant for Android. Say “Hey Hex” and then a command. " +

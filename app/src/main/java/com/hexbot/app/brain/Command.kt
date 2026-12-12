@@ -28,6 +28,9 @@ sealed interface Command {
     data class Weather(val place: String?, val tomorrow: Boolean = false) : Command
     data object WhereAmI : Command
     data class About(val topic: AboutTopic) : Command
+    /** query == null means "just play something": resume the last music, else Liked Songs. */
+    data class Spotify(val query: String?, val kind: SpotifyKind = SpotifyKind.ANY) : Command
+    data class Media(val action: MediaAction) : Command
     /** text == null means "I know who to message, but not what to say yet". */
     data class SendMessage(val app: MessageApp, val to: String, val text: String?) : Command
     data class Confirm(val yes: Boolean) : Command
@@ -46,6 +49,10 @@ enum class VolumeAction { UP, DOWN, MUTE, UNMUTE, MAX, SET }
 enum class AudioStream { MEDIA, RING, ALARM, NOTIFICATION }
 
 enum class Toggleable { WIFI, BLUETOOTH, DATA, AIRPLANE, INTERNET, FLASHLIGHT }
+
+enum class SpotifyKind { ANY, PLAYLIST, LIKED }
+
+enum class MediaAction { PLAY, PAUSE, NEXT, PREVIOUS }
 
 enum class AboutTopic { WHO, CREATOR, VERSION }
 

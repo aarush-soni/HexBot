@@ -66,6 +66,16 @@ object CommandParser {
     private val ABOUT_VERSION = re("\\b(?:what|which)(?:'s| is)? (?:is )?(?:your |the )?(?:latest |current |newest )?version\\b|\\byour (?:latest |current )?version\\b|\\b(?:latest|newest) version\\b|\\bare you up to date\\b|\\bcheck for (?:an )?updates?\\b|\\bis there an update\\b")
     private val ABOUT_WHO = re("\\bwhat(?:'s| is) your name\\b|\\bwho are you\\b|\\bwhat are you\\b|\\bintroduce yourself\\b|\\btell me about yourself\\b|\\bwhat should i call you\\b")
 
+    private val MEDIA_PAUSE = re("^(?:pause|pause (?:the )?(?:music|song|playback|video)|stop (?:the )?(?:music|song|playback))$")
+    private val MEDIA_NEXT = re("^(?:next|skip|next (?:song|track)|skip (?:this )?(?:song|track))$")
+    private val MEDIA_PREV = re("^(?:previous|previous (?:song|track)|go back(?: a song)?|last song)$")
+    private val MEDIA_PLAY = re("^(?:resume|resume (?:the )?(?:music|song|playback)|continue (?:the )?music|unpause)$")
+    private val SPOTIFY_ANY = re("^(?:please )?(?:play spotify|resume spotify|spotify|play (?:some |my )?(?:music|songs?)|play something|play a song)$")
+    private val SPOTIFY_ON = re("^(?:please )?(?:play|put on|start playing)\\s+(.+?)\\s+(?:on|in|using|with|from)\\s+spotify$")
+    private val SPOTIFY_PRE = re("^(?:please )?spotify\\s+(?:play|search(?: for)?)\\s+(.+)$")
+    private val PLAY_BARE = re("^(?:please )?(?:play|put on)\\s+(.+)$")
+    private val LIKED = re("\\b(?:liked|favou?rite) (?:songs|music|tracks)\\b|\\bmy likes\\b")
+
     private val YES = setOf("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "send it", "go ahead", "do it",
         "correct", "yes please", "yes send it", "please do", "sounds good", "absolutely", "affirmative", "right")
     private val NO = setOf("no", "nope", "nah", "cancel", "don't", "dont", "don't send", "do not send", "stop", "never mind",
@@ -150,7 +160,9 @@ object CommandParser {
         if (DATE_WORD.containsMatchIn(t) && DATE_ASK.containsMatchIn(t)) return Command.TellDate
 
         urlCommand(raw, t)?.let { return it }
+        media(t)?.let { return it }
         youtube(t.replace("you tube", "youtube"))?.let { return it }
+        spotify(t)?.let { return it }
 
         OPEN.find(t)?.let { return Command.OpenApp(it.groupValues[1].trim()) }
         CLOSE.find(t)?.let { return Command.CloseApp(it.groupValues[1].trim()) }
@@ -356,5 +368,26 @@ object CommandParser {
             }
         }
         return null
+    }
+
+    // ------------------------------------------------------------------ music
+
+    private fun media(t: String): Command? = when {
+        MEDIA_PAUSE.matches(t) -> Command.Media(MediaAction.PAUSE)
+        MEDIA_NEXT.matches(t) -> Command.Media(MediaAction.NEXT)
+        MEDIA_PREV.matches(t) -> Command.Media(MediaAction.PREVIOUS)
+        MEDIA_PLAY.matches(t) -> Command.Media(MediaAction.PLAY)
+        else -> null
+    }
+
+    private fun spotify(t: String): Command? {
+        if (SPOTIFY_ANY.matches(t)) return Command.Spotify(null, SpotifyKind.ANY)
+        val q = (SPOTIFY_ON.find(t) ?: SPOTIFY_PRE.find(t) ?: PLAY_BARE.find(t))?.groupValues?.get(1)?.trim() ?: return null
+        if (q.isEmpty()) return null
+        return when {
+            LIKED.containsMatchIn(q) -> Command.Spotify(null, SpotifyKind.LIKED)
+            q.contains("playlist") -> Command.Spotify(q.replace("playlist", "").replace(Regex("\\s+"), " ").trim().ifEmpty { null }, SpotifyKind.PLAYLIST)
+            else -> Command.Spotify(q, SpotifyKind.ANY)
+        }
     }
 }

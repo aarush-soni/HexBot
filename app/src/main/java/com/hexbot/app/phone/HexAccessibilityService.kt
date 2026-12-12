@@ -64,6 +64,9 @@ class HexAccessibilityService : AccessibilityService() {
         setOf("call", "voice call", "video call"),
     )
 
+    /** Press the big Play button in [pkg] (Spotify's Liked Songs page). */
+    fun armPlay(pkg: String) = armTap(pkg, emptyList(), listOf("play"), emptySet())
+
     private fun armTap(pkg: String, ids: List<String>, labels: List<String>, then: Set<String>) {
         armedIds = ids
         armedLabels = labels
