@@ -340,6 +340,26 @@ class HexAccessibilityService : AccessibilityService() {
         }
     }
 
+    // ------------------------------------------------------------------ incoming calls
+
+    /** Presses "Answer" (or "Decline") wherever it is on screen: the call pop-up, the notification, the call screen. */
+    fun tapCallButton(answer: Boolean): Boolean {
+        val re = if (answer) Regex("^(answer|accept|pick up)\\b", RegexOption.IGNORE_CASE)
+        else Regex("^(decline|reject|dismiss)\\b", RegexOption.IGNORE_CASE)
+        for (root in roots()) {
+            var hit: AccessibilityNodeInfo? = null
+            collect(root) { n ->
+                if (hit == null) {
+                    val label = (n.text?.toString() ?: n.contentDescription?.toString()).orEmpty().trim()
+                    if (label.isNotEmpty() && re.containsMatchIn(label) && (n.isClickable || n.parent?.isClickable == true)) hit = n
+                }
+            }
+            val h = hit
+            if (h != null && click(h)) return true
+        }
+        return false
+    }
+
     // ------------------------------------------------------------------ force stop
 
     /** Call right after opening an app's "App info" page. */

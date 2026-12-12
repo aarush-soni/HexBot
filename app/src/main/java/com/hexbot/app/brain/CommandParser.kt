@@ -62,6 +62,10 @@ object CommandParser {
             "\\bwhat(?:'s| is) this place\\b"
     )
 
+    private val ABOUT_CREATOR = re("\\bwho (?:made|created|built|developed|programmed|designed|coded) you\\b|\\bwho(?:'s| is) your (?:creator|developer|maker|owner|author|builder)\\b|\\bwho owns you\\b")
+    private val ABOUT_VERSION = re("\\b(?:what|which)(?:'s| is)? (?:is )?(?:your |the )?(?:latest |current |newest )?version\\b|\\byour (?:latest |current )?version\\b|\\b(?:latest|newest) version\\b|\\bare you up to date\\b|\\bcheck for (?:an )?updates?\\b|\\bis there an update\\b")
+    private val ABOUT_WHO = re("\\bwhat(?:'s| is) your name\\b|\\bwho are you\\b|\\bwhat are you\\b|\\bintroduce yourself\\b|\\btell me about yourself\\b|\\bwhat should i call you\\b")
+
     private val YES = setOf("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "send it", "go ahead", "do it",
         "correct", "yes please", "yes send it", "please do", "sounds good", "absolutely", "affirmative", "right")
     private val NO = setOf("no", "nope", "nah", "cancel", "don't", "dont", "don't send", "do not send", "stop", "never mind",
@@ -119,6 +123,9 @@ object CommandParser {
         LEARN.find(t)?.let { return Command.Learn(it.groupValues[1].trim(), it.groupValues[2].trim()) }
         if (CANCEL_TT.containsMatchIn(t)) return Command.CancelTimetable
         if (HELP.containsMatchIn(t)) return Command.Help
+        if (ABOUT_CREATOR.containsMatchIn(t)) return Command.About(AboutTopic.CREATOR)
+        if (ABOUT_VERSION.containsMatchIn(t)) return Command.About(AboutTopic.VERSION)
+        if (ABOUT_WHO.containsMatchIn(t)) return Command.About(AboutTopic.WHO)
 
         if (WA_CALL.containsMatchIn(t)) callCommand(t)?.let { return it }
         message(t.replace("whats app", "whatsapp").replace("e mail", "email"))?.let { return withRawEmail(it, raw) }

@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.service.notification.StatusBarNotification
 import android.telecom.TelecomManager
 import androidx.core.content.ContextCompat
@@ -83,42 +84,66 @@ object CallAssistant {
         if (answer.actionIntent == null) HexLog.add("hex", "(debug) this call notification has no answer button")
     }
 
-    fun respond(ctx: Context, p: Conversation.IncomingCall, yes: Boolean): Reply {
+    private fun connected(ctx: Context): Boolean {
+        val m = ctx.getSystemService(AudioManager::class.java)?.mode
+        return m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_IN_COMMUNICATION
+    }
+
+    private suspend fun waitFor(ms: Long, cond: () -> Boolean): Boolean {
+        var waited = 0L
+        while (waited < ms) {
+            if (cond()) return true
+            delay(250)
+            waited += 250
+        }
+        return cond()
+    }
+
+    /** Answers or rejects, then CHECKS that it really happened before saying so. */
+    suspend fun respond(ctx: Context, p: Conversation.IncomingCall, yes: Boolean): Reply {
         val sbn = NotificationReader.find(p.key)
             ?: return Reply("That call has already ended.")
         val tm = ctx.getSystemService(TelecomManager::class.java)
         val system = isDialer(ctx, p.pkg) && hasPermission(ctx)
-        var done = false
 
+        fun done(): Boolean = if (yes) connected(ctx) else NotificationReader.find(p.key) == null
+
+        // 1) Android's own answer/reject (normal phone calls)
         if (system) {
-            done = try {
-                if (yes) { tm.acceptRingingCall(); true } else tm.endCall()
+            try {
+                if (yes) tm?.acceptRingingCall() else tm?.endCall()
             } catch (e: Exception) {
-                false
+                // try the next way
             }
+            if (waitFor(2500) { done() }) return finish(yes)
         }
-        if (!done) {
-            val action = (if (yes) answerAction(sbn.notification) else declineAction(sbn.notification))
-            val pi: PendingIntent? = action?.actionIntent
-            done = try {
-                pi?.send()
-                pi != null
-            } catch (e: PendingIntent.CanceledException) {
-                false
-            }
+        // 2) the Answer / Decline button on the call's notification
+        val action = if (yes) answerAction(sbn.notification) else declineAction(sbn.notification)
+        try {
+            action?.actionIntent?.send()
+        } catch (e: PendingIntent.CanceledException) {
+            // try the next way
         }
-        if (!done) {
-            return Reply(
-                if (yes) "I couldn't pick that up. Please answer it yourself." else "I couldn't reject it. Please do it yourself."
-            )
-        }
-        if (!yes) return Reply("Rejected the call.")
+        if (waitFor(2500) { done() }) return finish(yes)
 
+        // 3) press the on-screen button, like a finger would (needs Phone control)
+        val svc = HexAccessibilityService.instance
+        if (svc != null && svc.tapCallButton(yes) && waitFor(3500) { done() }) return finish(yes)
+
+        HexLog.add("hex", "(debug) call ${p.pkg}: action=${action?.title} svc=${svc != null} mode=${ctx.getSystemService(AudioManager::class.java)?.mode}")
+        return Reply(
+            (if (yes) "I couldn't pick that call up." else "I couldn't reject that call.") +
+                " Please do it yourself. For WhatsApp and Instagram calls, switch on Phone control in Setup and allow Display over other apps."
+        )
+    }
+
+    private fun finish(yes: Boolean): Reply {
+        if (!yes) return Reply("Rejected the call.")
         // Let HexBot finish its sentence, then release the microphone until the call is over.
         CoroutineScope(Dispatchers.Default).launch {
-            delay(1800)
+            delay(1500)
             VoiceState.paused.value = true
         }
-        return Reply("Picking up. I'll stay quiet until the call ends.")
+        return Reply("Picked up. I'll stay quiet until the call ends.")
     }
 }

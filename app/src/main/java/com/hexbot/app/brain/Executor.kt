@@ -101,6 +101,7 @@ class Executor(context: Context) {
         }
         is Command.Weather -> weather(c)
         Command.WhereAmI -> whereAmI()
+        is Command.About -> about(c.topic)
         is Command.SendMessage -> messenger.prepare(c)
         is Command.Confirm -> Reply(if (c.yes) "Yes to what? I'm not waiting on anything." else "Okay.")
         Command.ReadNotifications -> Reply(readNotifications())
@@ -493,6 +494,43 @@ class Executor(context: Context) {
             (if (c.play) "I couldn't pick a video myself, so here are the YouTube results for ${c.query}."
             else "Showing YouTube results for ${c.query}.") + overlayHint()
         )
+    }
+
+    // ------------------------------------------------------------------ who HexBot is
+
+    private fun myVersion(): String = try {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "unknown"
+    } catch (e: Exception) {
+        "unknown"
+    }
+
+    private suspend fun about(topic: AboutTopic): Reply = withContext(Dispatchers.IO) {
+        val mine = myVersion()
+        when (topic) {
+            AboutTopic.CREATOR -> Reply(
+                "I was created by Aarush, with help from Claude, an AI assistant from Anthropic. I'm open source: github.com/aarush-soni/HexBot.",
+                "I was created by Aarush, with help from Claude, an AI assistant from Anthropic. I'm open source on GitHub.",
+            )
+            AboutTopic.WHO -> Reply(
+                "I'm HexBot, a free, open-source voice assistant for Android. Say “Hey Hex” and then a command. " +
+                    "I was created by Aarush. I'm version $mine."
+            )
+            AboutTopic.VERSION -> {
+                val latest = try {
+                    JSONObject(Net.get("https://api.github.com/repos/aarush-soni/HexBot/releases/latest")).getString("tag_name")
+                } catch (e: Exception) {
+                    null
+                }
+                val clean = latest?.removePrefix("v")
+                Reply(
+                    when {
+                        clean == null -> "I'm HexBot version $mine. I couldn't check GitHub for a newer one right now."
+                        clean == mine -> "I'm HexBot version $mine, and that's the latest release."
+                        else -> "I'm HexBot version $mine. The latest release on GitHub is $clean, so there may be an update at github.com/aarush-soni/HexBot/releases."
+                    }
+                )
+            }
+        }
     }
 
     // ------------------------------------------------------------------ weather & location

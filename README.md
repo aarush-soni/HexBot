@@ -88,6 +88,10 @@ feature is for GitHub distribution; a Play version would need it changed or remo
 * **WhatsApp calls:** uses WhatsApp's own contact entry (needs Contacts permission and the contact synced with WhatsApp). If that
   isn't found, it opens the chat and Phone control taps the call button.
 
+### Ask HexBot about itself
+
+“Who are you”, “who made you”, “what version are you” (it also checks GitHub for a newer release).
+
 ### Messages
 
 HexBot **always asks before sending** (“Send … to Mom on WhatsApp?”) because speech recognition can mishear names.
