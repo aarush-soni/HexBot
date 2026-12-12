@@ -20,6 +20,7 @@ import com.hexbot.app.schedule.Scheduler
 import com.hexbot.app.schedule.Store
 import com.hexbot.app.voice.NotificationReader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -271,7 +272,7 @@ class Executor(context: Context) {
 
     // ------------------------------------------------------------------ phone controls
 
-    private fun volume(c: Command.Volume): String {
+    private suspend fun volume(c: Command.Volume): String {
         val am = ctx.getSystemService(AudioManager::class.java)
         val stream = when (c.stream) {
             AudioStream.MEDIA -> AudioManager.STREAM_MUSIC
@@ -287,14 +288,40 @@ class Executor(context: Context) {
         }
         val max = am.getStreamMaxVolume(stream)
         val ui = AudioManager.FLAG_SHOW_UI
+        val target = Math.round(max * (c.percent ?: 50) / 100f)
         return try {
-            when (c.action) {
-                VolumeAction.UP -> am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, ui)
-                VolumeAction.DOWN -> am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, ui)
-                VolumeAction.MUTE -> am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, ui)
-                VolumeAction.UNMUTE -> am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, ui)
-                VolumeAction.MAX -> am.setStreamVolume(stream, max, ui)
-                VolumeAction.SET -> am.setStreamVolume(stream, Math.round(max * (c.percent ?: 50) / 100f), ui)
+            // After you speak, the phone's speech service can still be restoring its own volume for a moment,
+            // which undoes our change. Wait a beat, then apply, check, and re-apply if Android didn't keep it.
+            delay(600)
+            val before = am.getStreamVolume(stream)
+            fun apply() {
+                when (c.action) {
+                    VolumeAction.UP -> am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, ui)
+                    VolumeAction.DOWN -> am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, ui)
+                    VolumeAction.MUTE -> am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, ui)
+                    VolumeAction.UNMUTE -> am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, ui)
+                    VolumeAction.MAX -> am.setStreamVolume(stream, max, ui)
+                    VolumeAction.SET -> am.setStreamVolume(stream, target, ui)
+                }
+            }
+            fun satisfied(): Boolean {
+                val cur = am.getStreamVolume(stream)
+                return when (c.action) {
+                    VolumeAction.UP -> cur > before || cur == max
+                    VolumeAction.DOWN -> cur < before || cur == 0
+                    VolumeAction.MUTE -> am.isStreamMute(stream)
+                    VolumeAction.UNMUTE -> !am.isStreamMute(stream)
+                    VolumeAction.MAX -> cur == max
+                    VolumeAction.SET -> cur == target
+                }
+            }
+            apply()
+            var tries = 0
+            while (tries < 3) {
+                delay(400)
+                if (satisfied()) break
+                apply()
+                tries++
             }
             // Report what Android actually did, not what we asked for.
             val now = if (max > 0) Math.round(100f * am.getStreamVolume(stream) / max) else 0

@@ -11,7 +11,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class SwitchResult { DONE, ALREADY, NOT_FOUND }
+enum class SwitchResult { DONE, ALREADY, NOT_FOUND, TAPPED, STUCK }
 enum class StopResult { DONE, ALREADY, NOT_FOUND }
 
 /**
@@ -85,54 +85,89 @@ class HexAccessibilityService : AccessibilityService() {
 
     // ------------------------------------------------------------------ settings switches
 
-    /**
-     * Call right after opening a Settings page. Finds the switch, flips it if needed, confirms any dialog,
-     * then presses Back so you land where you were.
-     */
-    suspend fun setSwitch(hints: List<String>, want: Boolean, firstSwitch: Boolean): SwitchResult {
-        delay(700)
-        var node: AccessibilityNodeInfo? = null
-        val end = SystemClock.uptimeMillis() + 5_000L
-        while (SystemClock.uptimeMillis() < end) {
-            node = findSwitch(rootInActiveWindow, hints, firstSwitch)
-            if (node != null) break
-            delay(300)
-        }
-        if (node == null) return SwitchResult.NOT_FOUND
+    private class Found(val node: AccessibilityNodeInfo, val on: Boolean?)
 
-        if (node.isChecked == want) {
-            back(1)
-            return SwitchResult.ALREADY
+    private fun roots(): List<AccessibilityNodeInfo> {
+        val list = ArrayList<AccessibilityNodeInfo>()
+        rootInActiveWindow?.let { list.add(it) }
+        try {
+            windows?.forEach { w -> w.root?.let { list.add(it) } }
+        } catch (e: Exception) {
+            // windows not available: the active window is enough
         }
-        click(node)
-        delay(800)
-        // Some switches ask "Turn off mobile data?" — press the dialog's main button.
-        rootInActiveWindow?.findAccessibilityNodeInfosByViewId("android:id/button1")?.firstOrNull()?.let {
-            click(it)
-            delay(500)
-        }
-        back(1)
-        return SwitchResult.DONE
+        return list
     }
 
-    private fun findSwitch(root: AccessibilityNodeInfo?, hints: List<String>, firstSwitch: Boolean): AccessibilityNodeInfo? {
-        root ?: return null
-        val switches = ArrayList<AccessibilityNodeInfo>()
-        collect(root) { n ->
-            val cls = n.className?.toString().orEmpty()
-            if (n.isCheckable && (cls.contains("Switch") || cls.contains("Toggle") || cls.contains("CheckBox"))) switches.add(n)
-        }
-        for (sw in switches) {
-            val label = labelOf(sw).lowercase()
-            if (hints.any { label.contains(it) }) return sw
-        }
-        return if (firstSwitch) switches.firstOrNull() else null
+    private fun isSwitchLike(n: AccessibilityNodeInfo): Boolean {
+        val cls = n.className?.toString().orEmpty()
+        return n.isCheckable || cls.contains("Switch") || cls.contains("Toggle") || cls.contains("CheckBox")
     }
 
+    /** true / false if the node says whether it is on, null if it doesn't say. */
+    private fun stateOf(n: AccessibilityNodeInfo): Boolean? {
+        if (n.isCheckable) return n.isChecked
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            when (n.stateDescription?.toString()?.trim()?.lowercase()) {
+                "on", "enabled", "checked" -> return true
+                "off", "disabled", "not checked", "unchecked" -> return false
+            }
+        }
+        return null
+    }
+
+    private fun findSwitch(hints: List<String>, avoid: List<String>, firstSwitch: Boolean): Found? {
+        for (root in roots()) {
+            val switches = ArrayList<AccessibilityNodeInfo>()
+            collect(root) { n -> if (isSwitchLike(n)) switches.add(n) }
+
+            // 1) the switch whose own row says e.g. "Mobile data" (and not "Roaming")
+            for (sw in switches) {
+                val label = labelOf(sw).lowercase()
+                if (hints.any { label.contains(it) } && avoid.none { label.contains(it) }) return Found(sw, stateOf(sw))
+            }
+            // 2) pages with one main switch at the top (Wi-Fi, Bluetooth, Airplane mode)
+            if (firstSwitch) {
+                switches.firstOrNull { sw -> avoid.none { labelOf(sw).lowercase().contains(it) } }
+                    ?.let { return Found(it, stateOf(it)) }
+            }
+            // 3) no switch widget visible: find the row by its text and use its switch, or the row itself
+            var row: AccessibilityNodeInfo? = null
+            collect(root) { n ->
+                if (row == null) {
+                    val t = (n.text?.toString().orEmpty() + " " + n.contentDescription?.toString().orEmpty()).lowercase()
+                    if (hints.any { t.contains(it) } && avoid.none { t.contains(it) }) row = n
+                }
+            }
+            val r = row
+            if (r != null) {
+                var cur: AccessibilityNodeInfo? = r
+                var depth = 0
+                while (cur != null && depth < 3) {
+                    val inner = ArrayList<AccessibilityNodeInfo>()
+                    collect(cur) { n -> if (isSwitchLike(n)) inner.add(n) }
+                    if (inner.size == 1) return Found(inner[0], stateOf(inner[0]))
+                    if (inner.size > 1) break
+                    cur = cur.parent
+                    depth++
+                }
+                return Found(r, stateOf(r))
+            }
+        }
+        return null
+    }
+
+    private fun countSwitches(node: AccessibilityNodeInfo): Int {
+        var n = 0
+        collect(node) { if (isSwitchLike(it)) n++ }
+        return n
+    }
+
+    /** The words next to a switch (its row), without drifting up into a container that holds other rows. */
     private fun labelOf(sw: AccessibilityNodeInfo): String {
         var cur: AccessibilityNodeInfo? = sw
         var depth = 0
         while (cur != null && depth < 4) {
+            if (cur !== sw && countSwitches(cur) > 1) return ""
             val sb = StringBuilder()
             collect(cur) { n ->
                 n.text?.let { sb.append(it).append(' ') }
@@ -143,6 +178,75 @@ class HexAccessibilityService : AccessibilityService() {
             depth++
         }
         return ""
+    }
+
+    /** What the screen looked like, for the in-app chat log when a switch can't be found. */
+    fun describeScreen(): String {
+        val parts = ArrayList<String>()
+        for (root in roots()) {
+            collect(root) { n ->
+                if (parts.size < 14 && (isSwitchLike(n) || n.text != null)) {
+                    val cls = n.className?.toString()?.substringAfterLast('.').orEmpty()
+                    parts.add("$cls:${n.text ?: n.contentDescription ?: ""}${if (n.isCheckable) "[checkable]" else ""}")
+                }
+            }
+        }
+        return parts.joinToString(" | ")
+    }
+
+    /** Waits until the switch's state stops changing (Settings first shows a default, then the real value). */
+    private suspend fun settled(hints: List<String>, avoid: List<String>, first: Boolean): Found? {
+        var last: Found? = null
+        val end = SystemClock.uptimeMillis() + 6_000L
+        var stable = 0
+        while (SystemClock.uptimeMillis() < end) {
+            val f = findSwitch(hints, avoid, first)
+            if (f != null) {
+                if (last != null && last.on == f.on) stable++ else stable = 0
+                last = f
+                if (stable >= 2) return f
+            }
+            delay(350)
+        }
+        return last
+    }
+
+    /**
+     * Call right after opening a Settings page. Finds the switch, waits for it to settle, flips it if needed,
+     * checks that it really changed (tapping again once if not), confirms any dialog, then presses Back.
+     */
+    suspend fun setSwitch(hints: List<String>, avoid: List<String>, want: Boolean, firstSwitch: Boolean): SwitchResult {
+        delay(600)
+        val start = settled(hints, avoid, firstSwitch) ?: return SwitchResult.NOT_FOUND
+
+        if (start.on == want) {
+            back(1)
+            return SwitchResult.ALREADY
+        }
+        var result = SwitchResult.TAPPED
+        for (attempt in 1..2) {
+            val f = findSwitch(hints, avoid, firstSwitch) ?: break
+            if (f.on == want) { result = SwitchResult.DONE; break }
+            click(f.node)
+            delay(900)
+            // Some switches ask "Turn off mobile data?" — press the dialog's main button.
+            for (r in roots()) {
+                r.findAccessibilityNodeInfosByViewId("android:id/button1")?.firstOrNull()?.let {
+                    click(it)
+                    delay(600)
+                }
+            }
+            val after = findSwitch(hints, avoid, firstSwitch)
+            result = when {
+                after == null -> SwitchResult.TAPPED
+                after.on == null -> SwitchResult.TAPPED
+                after.on == want -> SwitchResult.DONE
+                else -> SwitchResult.STUCK
+            }
+            if (result != SwitchResult.STUCK) break
+        }
+        back(1)
+        return result
     }
 
     // ------------------------------------------------------------------ force stop

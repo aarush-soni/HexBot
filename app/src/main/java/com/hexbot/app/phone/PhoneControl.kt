@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import com.hexbot.app.HexLog
 import com.hexbot.app.brain.Toggleable
 
 /** Switches Wi-Fi, Bluetooth, mobile data and airplane mode, and force-stops apps, through [HexAccessibilityService]. */
@@ -31,11 +32,11 @@ object PhoneControl {
             ctx, Settings.ACTION_AIRPLANE_MODE_SETTINGS, listOf("airplane", "aeroplane", "flight mode"), on, "Airplane mode", true,
         )
         Toggleable.DATA -> flip(
-            ctx, Settings.ACTION_DATA_ROAMING_SETTINGS, listOf("mobile data", "cellular data"), on, "Mobile data", false,
+            ctx, Settings.ACTION_DATA_ROAMING_SETTINGS, listOf("mobile data", "cellular data"), on, "Mobile data", false, listOf("roaming"),
         )
         Toggleable.INTERNET -> {
             val a = flip(ctx, Settings.ACTION_WIFI_SETTINGS, listOf("wi-fi", "wifi"), on, "Wi-Fi", true)
-            val b = flip(ctx, Settings.ACTION_DATA_ROAMING_SETTINGS, listOf("mobile data", "cellular data"), on, "Mobile data", false)
+            val b = flip(ctx, Settings.ACTION_DATA_ROAMING_SETTINGS, listOf("mobile data", "cellular data"), on, "Mobile data", false, listOf("roaming"))
             "$a $b"
         }
         Toggleable.FLASHLIGHT -> "" // handled directly by the Executor
@@ -43,6 +44,7 @@ object PhoneControl {
 
     private suspend fun flip(
         ctx: Context, action: String, hints: List<String>, on: Boolean, name: String, firstSwitch: Boolean,
+        avoid: List<String> = emptyList(),
     ): String {
         try {
             open(ctx, Intent(action))
@@ -52,9 +54,16 @@ object PhoneControl {
         val svc = HexAccessibilityService.instance
             ?: return "I opened $name settings.$NO_SERVICE"
         val state = if (on) "on" else "off"
-        return when (svc.setSwitch(hints, on, firstSwitch)) {
+        val result = svc.setSwitch(hints, avoid, on, firstSwitch)
+        if (result == SwitchResult.NOT_FOUND) {
+            // Kept only in the in-app chat (memory), so a failure can be diagnosed.
+            HexLog.add("hex", "(debug) I saw: " + svc.describeScreen())
+        }
+        return when (result) {
             SwitchResult.DONE -> "$name is now $state."
             SwitchResult.ALREADY -> "$name was already $state."
+            SwitchResult.TAPPED -> "I tapped the $name switch, but I can't tell if it changed. Please check."
+            SwitchResult.STUCK -> "I tapped the $name switch, but it didn't change. Please flip it yourself."
             SwitchResult.NOT_FOUND -> "I opened $name settings but couldn't find the switch, so please flip it yourself.$OVERLAY"
         }
     }

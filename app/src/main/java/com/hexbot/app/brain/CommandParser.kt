@@ -66,7 +66,7 @@ object CommandParser {
     private val TRAIL_APP = re("\\s+(?:on|via|through|using|by)\\s+(whatsapp|sms|text|email|mail|gmail)$")
     private val LEAD_FILLER = re("^(?:(?:a|an|the|new)\\s+|(whatsapp|sms|text|email|mail|gmail|message|msg)\\s+)+")
     private val MSG_SEP = re(
-        "\\s+(?:saying that|saying|says|say that|say|telling (?:him|her|them)|tell (?:him|her|them)|that says|" +
+        "\\s+(?:saying that|saying|says|say that|say|that|telling (?:him|her|them)|tell (?:him|her|them)|that says|" +
             "with the message|with message|and say|and tell (?:him|her|them))\\s+"
     )
     private val RECIPIENT_TAIL = re("\\s+(?:a |an )?(?:message|text|msg|mail|email|whatsapp|sms)$|\\s+please$")
@@ -283,6 +283,11 @@ object CommandParser {
         if (sep != null) {
             head = rest.substring(0, sep.range.first).trim()
             body = rest.substring(sep.range.last + 1).trim()
+            // "message mom on whatsapp that ..." -> the app name sits before the separator
+            TRAIL_APP.find(head)?.let {
+                app = appOf(it.groupValues[1])
+                head = head.removeRange(it.range).trim()
+            }
         } else if (rest.contains(":")) {
             head = rest.substringBefore(":").trim()
             body = rest.substringAfter(":").trim()
