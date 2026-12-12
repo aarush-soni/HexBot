@@ -24,6 +24,13 @@ object Conversation {
         override val expiresAt: Long,
     ) : Pending
 
+    /** "Incoming call from Mom. Pick it up?" — waiting for yes or no. */
+    data class IncomingCall(
+        val key: String,
+        val pkg: String,
+        override val expiresAt: Long,
+    ) : Pending
+
     private val _state = MutableStateFlow<Pending?>(null)
     val state: StateFlow<Pending?> = _state.asStateFlow()
 

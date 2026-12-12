@@ -47,10 +47,27 @@ class HexAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
-    // ------------------------------------------------------------------ auto-tap "Send"
+    // ------------------------------------------------------------------ auto-tap buttons in other apps
+
+    @Volatile private var armedIds: List<String> = emptyList()
+    @Volatile private var armedLabels: List<String> = emptyList()
+    @Volatile private var armedThen: Set<String> = emptySet()
 
     /** After you say yes to a message, tap the Send button of [pkg] when it shows up (for up to 20 seconds). */
-    fun armSend(pkg: String) {
+    fun armSend(pkg: String) = armTap(pkg, listOf("$pkg:id/send"), listOf("send"), emptySet())
+
+    /** Tap the voice/video call button in [pkg]'s chat screen (and confirm "Call?" if asked). */
+    fun armCall(pkg: String, video: Boolean) = armTap(
+        pkg,
+        listOf("$pkg:id/${if (video) "video_call" else "voice_call"}"),
+        listOf(if (video) "video call" else "voice call"),
+        setOf("call", "voice call", "video call"),
+    )
+
+    private fun armTap(pkg: String, ids: List<String>, labels: List<String>, then: Set<String>) {
+        armedIds = ids
+        armedLabels = labels
+        armedThen = then
         armedPackage = pkg
         armedUntil = SystemClock.uptimeMillis() + 20_000L
     }
@@ -65,22 +82,33 @@ class HexAccessibilityService : AccessibilityService() {
         sending = true
         scope.launch {
             try {
-                delay(900) // let the chat finish loading with the message filled in
-                val btn = findSend(rootInActiveWindow, pkg)
-                if (btn != null && click(btn)) armedPackage = null
+                delay(900) // let the screen finish loading
+                val btn = findTarget(rootInActiveWindow)
+                if (btn != null && click(btn)) {
+                    armedPackage = null
+                    if (armedThen.isNotEmpty()) {
+                        delay(1000)
+                        findByText(rootInActiveWindow, armedThen)?.let { click(it) }
+                    }
+                }
             } finally {
                 sending = false
             }
         }
     }
 
-    private fun findSend(root: AccessibilityNodeInfo?, pkg: String): AccessibilityNodeInfo? {
+    private fun findTarget(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         root ?: return null
-        root.findAccessibilityNodeInfosByViewId("$pkg:id/send")?.firstOrNull { it.isEnabled }?.let { return it }
-        return root.findAccessibilityNodeInfosByText("Send")?.firstOrNull { n ->
-            n.isEnabled && (n.isClickable || n.parent?.isClickable == true) &&
-                (n.contentDescription?.toString().equals("Send", true) || n.text?.toString().equals("Send", true))
+        for (id in armedIds) {
+            root.findAccessibilityNodeInfosByViewId(id)?.firstOrNull { it.isEnabled }?.let { return it }
         }
+        for (label in armedLabels) {
+            root.findAccessibilityNodeInfosByText(label)?.firstOrNull { n ->
+                n.isEnabled && (n.isClickable || n.parent?.isClickable == true) &&
+                    (n.contentDescription?.toString().equals(label, true) || n.text?.toString().equals(label, true))
+            }?.let { return it }
+        }
+        return null
     }
 
     // ------------------------------------------------------------------ settings switches
@@ -212,21 +240,22 @@ class HexAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Call right after opening a Settings page. Finds the switch, waits for it to settle, flips it if needed,
-     * checks that it really changed (tapping again once if not), confirms any dialog, then presses Back.
+     * Call right after opening a Settings page. Finds the switch, taps it if the REAL state ([probe], read from Android)
+     * isn't what you asked for, checks again, taps once more if nothing changed, confirms any dialog, then presses Back.
      */
-    suspend fun setSwitch(hints: List<String>, avoid: List<String>, want: Boolean, firstSwitch: Boolean): SwitchResult {
+    suspend fun setSwitch(
+        hints: List<String>, avoid: List<String>, want: Boolean, firstSwitch: Boolean, probe: () -> Boolean?,
+    ): SwitchResult {
         delay(600)
         val start = settled(hints, avoid, firstSwitch) ?: return SwitchResult.NOT_FOUND
 
-        if (start.on == want) {
+        if ((probe() ?: start.on) == want) {
             back(1)
             return SwitchResult.ALREADY
         }
         var result = SwitchResult.TAPPED
         for (attempt in 1..2) {
             val f = findSwitch(hints, avoid, firstSwitch) ?: break
-            if (f.on == want) { result = SwitchResult.DONE; break }
             click(f.node)
             delay(900)
             // Some switches ask "Turn off mobile data?" — press the dialog's main button.
@@ -236,17 +265,79 @@ class HexAccessibilityService : AccessibilityService() {
                     delay(600)
                 }
             }
-            val after = findSwitch(hints, avoid, firstSwitch)
-            result = when {
-                after == null -> SwitchResult.TAPPED
-                after.on == null -> SwitchResult.TAPPED
-                after.on == want -> SwitchResult.DONE
+            // Give Android a moment to apply it, then ask Android (not the screen) what the state is.
+            var now: Boolean? = null
+            for (i in 0 until 6) {
+                now = probe() ?: findSwitch(hints, avoid, firstSwitch)?.on
+                if (now == want) break
+                delay(300)
+            }
+            result = when (now) {
+                null -> SwitchResult.TAPPED
+                want -> SwitchResult.DONE
                 else -> SwitchResult.STUCK
             }
             if (result != SwitchResult.STUCK) break
         }
         back(1)
         return result
+    }
+
+    /**
+     * Backup plan when the Settings page can't be read: pull down the Quick Settings panel and tap the tile
+     * (Airplane mode, Bluetooth, Wi-Fi, Mobile data), then check with [probe].
+     */
+    suspend fun quickToggle(hints: List<String>, want: Boolean, probe: () -> Boolean?): SwitchResult {
+        performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        delay(1300)
+
+        fun findTile(): AccessibilityNodeInfo? {
+            for (root in roots()) {
+                var tile: AccessibilityNodeInfo? = null
+                collect(root) { n ->
+                    if (tile == null) {
+                        val d = (n.contentDescription?.toString().orEmpty() + " " + n.text?.toString().orEmpty()).lowercase()
+                        if (hints.any { d.contains(it) } && (n.isClickable || n.parent?.isClickable == true)) tile = n
+                    }
+                }
+                tile?.let { return it }
+            }
+            return null
+        }
+        fun tileState(n: AccessibilityNodeInfo): Boolean? {
+            if (n.isCheckable) return n.isChecked
+            val d = (n.contentDescription?.toString().orEmpty() + " " + (if (android.os.Build.VERSION.SDK_INT >= 30) n.stateDescription?.toString().orEmpty() else "")).lowercase()
+            return when {
+                Regex("\\boff\\b").containsMatchIn(d) -> false
+                Regex("\\bon\\b").containsMatchIn(d) -> true
+                else -> null
+            }
+        }
+
+        val tile = findTile()
+        if (tile == null) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            return SwitchResult.NOT_FOUND
+        }
+        if ((probe() ?: tileState(tile)) == want) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            return SwitchResult.ALREADY
+        }
+        click(tile)
+        delay(900)
+        var now: Boolean? = null
+        for (i in 0 until 6) {
+            now = probe() ?: findTile()?.let { tileState(it) }
+            if (now == want) break
+            delay(300)
+        }
+        delay(300)
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        return when (now) {
+            null -> SwitchResult.TAPPED
+            want -> SwitchResult.DONE
+            else -> SwitchResult.STUCK
+        }
     }
 
     // ------------------------------------------------------------------ force stop

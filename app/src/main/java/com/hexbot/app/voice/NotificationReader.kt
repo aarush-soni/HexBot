@@ -14,6 +14,15 @@ class NotificationReader : NotificationListenerService() {
         instance = this
     }
 
+    override fun onNotificationPosted(sbn: android.service.notification.StatusBarNotification?) {
+        if (sbn == null || sbn.packageName == packageName) return
+        try {
+            com.hexbot.app.phone.CallAssistant.onNotification(applicationContext, sbn)
+        } catch (e: Exception) {
+            // never let a call-detection problem break notification reading
+        }
+    }
+
     override fun onListenerDisconnected() {
         instance = null
     }
@@ -33,6 +42,13 @@ class NotificationReader : NotificationListenerService() {
 
     companion object {
         @Volatile private var instance: NotificationReader? = null
+
+        /** A currently showing notification by its key (used to answer or reject a call). */
+        fun find(key: String): android.service.notification.StatusBarNotification? = try {
+            instance?.activeNotifications?.firstOrNull { it.key == key }
+        } catch (e: Exception) {
+            null
+        }
 
         /** Latest notifications, or null if notification access isn't enabled. */
         fun recent(ownPackage: String): List<String>? {

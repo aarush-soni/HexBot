@@ -10,7 +10,18 @@ class BootReceiver : BroadcastReceiver() {
         val store = Store(context)
         val now = System.currentTimeMillis()
         for (r in store.reminders()) {
-            if (r.at > now) Scheduler.schedule(context, r) else store.remove(r.id)
+            if (r.at > now) {
+                Scheduler.schedule(context, r)
+            } else if (r.daily) {
+                var next = r.at
+                while (next <= now) next += 24 * 3_600_000L
+                store.remove(r.id)
+                val moved = r.copy(at = next)
+                store.add(moved)
+                Scheduler.schedule(context, moved)
+            } else {
+                store.remove(r.id)
+            }
         }
     }
 }

@@ -78,6 +78,8 @@ fun runCommand(ctx: Context, scope: CoroutineScope, text: String) {
 
 @Composable
 fun HexApp(resumeTick: Int) {
+    val honorificStore = remember { Store(LocalContext.current) }
+    var honorific by remember { mutableStateOf(honorificStore.honorific) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var localTick by remember { mutableIntStateOf(0) }
@@ -165,6 +167,9 @@ fun HexApp(resumeTick: Int) {
             add(Perm("Send SMS", "Send texts directly after you say yes", has(ctx, Manifest.permission.SEND_SMS), false) {
                 askPermission.launch(Manifest.permission.SEND_SMS)
             })
+            add(Perm("Answer phone calls", "Lets HexBot pick up or reject normal calls by voice", has(ctx, Manifest.permission.ANSWER_PHONE_CALLS), false) {
+                askPermission.launch(Manifest.permission.ANSWER_PHONE_CALLS)
+            })
             add(Perm("Phone control", "Flip Wi-Fi, Bluetooth, data, airplane mode; close apps; tap Send", PhoneControl.enabled(ctx), false) {
                 openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             })
@@ -189,6 +194,13 @@ fun HexApp(resumeTick: Int) {
     val store = remember { Store(ctx) }
     var engine by remember { mutableStateOf(store.engine) }
     val googleAvailable = remember { CommandRecognizer.available(ctx) }
+
+    if (!showSplash && honorific == null) {
+        AskHonorificDialog { choice ->
+            honorificStore.honorific = choice
+            honorific = choice
+        }
+    }
 
     Crossfade(targetState = showSplash, animationSpec = tween(500), label = "root") { splash ->
         if (splash) {

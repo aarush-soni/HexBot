@@ -20,6 +20,8 @@ object Scheduler {
             .putExtra("id", r.id)
             .putExtra("text", r.text)
             .putExtra("kind", r.kind)
+            .putExtra("at", r.at)
+            .putExtra("daily", r.daily)
         val fire = PendingIntent.getBroadcast(
             ctx, r.id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

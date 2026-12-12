@@ -13,6 +13,8 @@ import android.provider.ContactsContract
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.hexbot.app.AppState
+import com.hexbot.app.HexLog
+import com.hexbot.app.phone.CallAssistant
 import com.hexbot.app.phone.LocationHelper
 import com.hexbot.app.phone.PhoneControl
 import com.hexbot.app.schedule.Reminder
@@ -48,6 +50,9 @@ class Executor(context: Context) {
                     }
                     // Something else was said: forget the message and carry out the new command.
                 }
+                is Conversation.IncomingCall -> {
+                    if (parsed is Command.Confirm) return CallAssistant.respond(ctx, pending, parsed.yes)
+                }
                 is Conversation.AwaitingBody -> {
                     if (parsed is Command.Confirm && !parsed.yes) return Reply("Okay, cancelled.")
                     val body = CommandParser.splitWake(raw).second
@@ -68,7 +73,7 @@ class Executor(context: Context) {
         return when (c) {
             is Command.OpenApp -> Command.OpenApp(a[c.name.lowercase()] ?: c.name)
             is Command.CloseApp -> Command.CloseApp(a[c.name.lowercase()] ?: c.name)
-            is Command.Call -> Command.Call(a[c.who.lowercase()] ?: c.who)
+            is Command.Call -> c.copy(who = a[c.who.lowercase()] ?: c.who)
             is Command.SendMessage -> c.copy(to = a[c.to.lowercase()] ?: c.to)
             else -> c
         }
@@ -83,7 +88,8 @@ class Executor(context: Context) {
         Command.TellDate -> Reply("Today is " + LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy")))
         is Command.OpenApp -> Reply(openApp(c.name))
         is Command.CloseApp -> Reply(closeApp(c.name))
-        is Command.Call -> Reply(call(c.who))
+        is Command.Call -> if (c.via == CallVia.WHATSAPP) messenger.whatsappCall(c.who, c.video) else Reply(call(c.who))
+        is Command.YouTube -> youtube(c)
         is Command.Volume -> Reply(volume(c))
         is Command.Toggle -> Reply(toggle(c))
         is Command.Search -> search(c.query)
@@ -323,6 +329,24 @@ class Executor(context: Context) {
                 apply()
                 tries++
             }
+            // Still not right? Try pressing "volume up/down" step by step instead of jumping.
+            if (c.action == VolumeAction.SET && !satisfied()) {
+                var guard = 0
+                while (am.getStreamVolume(stream) != target && guard < max + 2) {
+                    val cur = am.getStreamVolume(stream)
+                    am.adjustStreamVolume(stream, if (cur < target) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, 0)
+                    delay(150)
+                    if (am.getStreamVolume(stream) == cur) break
+                    guard++
+                }
+            }
+            if (!satisfied()) {
+                HexLog.add(
+                    "hex",
+                    "(debug) volume stream=${c.stream} before=$before target=$target now=${am.getStreamVolume(stream)} max=$max " +
+                        "audioMode=${am.mode} fixed=${am.isVolumeFixed} ringer=${am.ringerMode} appVisible=${AppState.visible}",
+                )
+            }
             // Report what Android actually did, not what we asked for.
             val now = if (max > 0) Math.round(100f * am.getStreamVolume(stream) / max) else 0
             when (c.action) {
@@ -435,6 +459,40 @@ class Executor(context: Context) {
     private fun webFallback(query: String): Reply {
         startNewTask(Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=" + Uri.encode(query))))
         return Reply("I couldn't read results myself, so I opened a web search for $query.")
+    }
+
+    // ------------------------------------------------------------------ YouTube
+
+    private fun firstVideoId(query: String): String? {
+        val q = URLEncoder.encode(query, "UTF-8")
+        // sp=EgIQAQ== limits results to videos (no channels or playlists)
+        val html = Net.get("https://www.youtube.com/results?search_query=$q&sp=EgIQAQ%253D%253D", Net.BROWSER_UA)
+        return Regex("\"videoId\":\"([A-Za-z0-9_-]{11})\"").find(html)?.groupValues?.get(1)
+    }
+
+    private suspend fun youtube(c: Command.YouTube): Reply = withContext(Dispatchers.IO) {
+        if (c.play) {
+            val id = try { firstVideoId(c.query) } catch (e: Exception) { null }
+            if (id != null) {
+                try {
+                    startNewTask(Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$id")))
+                } catch (e: Exception) {
+                    startNewTask(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$id")))
+                }
+                return@withContext Reply("Playing ${c.query} on YouTube." + overlayHint())
+            }
+        }
+        try {
+            startNewTask(
+                Intent(Intent.ACTION_SEARCH).setPackage("com.google.android.youtube").putExtra("query", c.query)
+            )
+        } catch (e: Exception) {
+            startNewTask(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(c.query))))
+        }
+        Reply(
+            (if (c.play) "I couldn't pick a video myself, so here are the YouTube results for ${c.query}."
+            else "Showing YouTube results for ${c.query}.") + overlayHint()
+        )
     }
 
     // ------------------------------------------------------------------ weather & location

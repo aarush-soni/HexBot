@@ -26,7 +26,12 @@ object CommandParser {
     private val DATE_ASK = re("\\b(?:what|tell|today|current)\\b")
     private val OPEN = re("^(?:please )?(?:open|launch)\\s+(?:the )?(?:app )?(.+)$")
     private val CLOSE = re("^(?:please )?(?:close|kill|quit|exit|force stop)\\s+(?:the )?(?:app )?(.+)$")
-    private val CALL = re("^(?:please )?(?:call|phone|dial)\\s+(.+)$")
+    private val CALL = re("^(?:please )?(?:(video|voice) )?(?:call|phone|dial)\\s+(.+)$")
+    private val WA_CALL = re("^(?:please )?(?:(?:make|place|give|start)(?: a| an)? )?whatsapp (video |voice )?call(?: to| for)?\\s+(.+)$")
+    private val CALL_TRAIL_WA = re("\\s+(?:on|via|using|through|over|in|with)\\s+whatsapp$")
+    private val YT_A = re("^(?:please )?(search|find|look up|look for|watch|play|show me)\\s+(?:for\\s+)?(.+?)\\s+(?:on|in|at|from)\\s+youtube\\b.*$")
+    private val YT_B = re("^(?:please )?(?:open youtube and |youtube )?(search|find|play|look up)(?: on)?(?: youtube)?(?: for)?\\s+(.+)$")
+    private val YT_B_OK = re("^(?:please )?(?:(?:search|find|play|look up)(?: on)? youtube\\b|open youtube and |youtube (?:search|play)\\b)")
     private val VOLUME = re("\\b(?:volume|mute|unmute|louder|quieter)\\b")
     private val TOGGLE_NOUN = re("\\b(?:wifi|bluetooth|internet|mobile data|cellular data|data|airplane mode|aeroplane mode|flight mode|flashlight|torch)\\b")
     private val ON_OFF = re("\\b(?:on|off|enable|disable|disabled|stop)\\b")
@@ -115,6 +120,7 @@ object CommandParser {
         if (CANCEL_TT.containsMatchIn(t)) return Command.CancelTimetable
         if (HELP.containsMatchIn(t)) return Command.Help
 
+        if (WA_CALL.containsMatchIn(t)) callCommand(t)?.let { return it }
         message(t.replace("whats app", "whatsapp").replace("e mail", "email"))?.let { return withRawEmail(it, raw) }
 
         if (ALARM.containsMatchIn(t) && !VOLUME_WORD.containsMatchIn(t)) return alarm(t, now)
@@ -137,10 +143,11 @@ object CommandParser {
         if (DATE_WORD.containsMatchIn(t) && DATE_ASK.containsMatchIn(t)) return Command.TellDate
 
         urlCommand(raw, t)?.let { return it }
+        youtube(t.replace("you tube", "youtube"))?.let { return it }
 
         OPEN.find(t)?.let { return Command.OpenApp(it.groupValues[1].trim()) }
         CLOSE.find(t)?.let { return Command.CloseApp(it.groupValues[1].trim()) }
-        CALL.find(t)?.let { return Command.Call(it.groupValues[1].trim()) }
+        callCommand(t)?.let { return it }
 
         val tt = t.replace("wi fi", "wifi")
         if (TOGGLE_NOUN.containsMatchIn(tt) && ON_OFF.containsMatchIn(tt)) return toggle(tt)
@@ -310,5 +317,37 @@ object CommandParser {
         val email = EMAIL_RE.find(raw)?.value ?: return c
         val n = Normalizer.normalize(email)
         return if (c.to.contains(n)) c.copy(app = MessageApp.EMAIL, to = email) else c
+    }
+
+    // ------------------------------------------------------------------ calls and YouTube
+
+    private fun callCommand(t: String): Command? {
+        WA_CALL.find(t)?.let {
+            return Command.Call(it.groupValues[2].trim(), CallVia.WHATSAPP, it.groupValues[1].trim() == "video")
+        }
+        val m = CALL.find(t) ?: return null
+        var who = m.groupValues[2].trim()
+        var via = CallVia.PHONE
+        CALL_TRAIL_WA.find(who)?.let {
+            via = CallVia.WHATSAPP
+            who = who.removeRange(it.range).trim()
+        }
+        if (who.isEmpty()) return Command.NeedInfo("Who should I call?")
+        return Command.Call(who, via, m.groupValues[1] == "video")
+    }
+
+    private fun youtube(t: String): Command? {
+        if (!t.contains("youtube")) return null
+        YT_A.find(t)?.let {
+            val q = it.groupValues[2].trim()
+            if (q.isNotEmpty()) return Command.YouTube(q, it.groupValues[1] in setOf("play", "watch"))
+        }
+        if (YT_B_OK.containsMatchIn(t)) {
+            YT_B.find(t)?.let {
+                val q = it.groupValues[2].trim()
+                if (q.isNotEmpty()) return Command.YouTube(q, it.groupValues[1] == "play")
+            }
+        }
+        return null
     }
 }

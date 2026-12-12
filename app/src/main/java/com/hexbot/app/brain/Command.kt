@@ -10,7 +10,9 @@ sealed interface Command {
     data object TellDate : Command
     data class OpenApp(val name: String) : Command
     data class CloseApp(val name: String) : Command
-    data class Call(val who: String) : Command
+    data class Call(val who: String, val via: CallVia = CallVia.PHONE, val video: Boolean = false) : Command
+    /** play == true opens the best match straight away; otherwise shows the search results. */
+    data class YouTube(val query: String, val play: Boolean) : Command
     data class Volume(
         val action: VolumeAction,
         val percent: Int? = null,
@@ -43,5 +45,7 @@ enum class VolumeAction { UP, DOWN, MUTE, UNMUTE, MAX, SET }
 enum class AudioStream { MEDIA, RING, ALARM, NOTIFICATION }
 
 enum class Toggleable { WIFI, BLUETOOTH, DATA, AIRPLANE, INTERNET, FLASHLIGHT }
+
+enum class CallVia { PHONE, WHATSAPP }
 
 enum class MessageApp { ANY, WHATSAPP, SMS, EMAIL }

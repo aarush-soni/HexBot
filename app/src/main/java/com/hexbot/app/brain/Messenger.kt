@@ -158,6 +158,51 @@ class Messenger(private val ctx: Context) {
         }
     }
 
+    // ------------------------------------------------------------------ WhatsApp calls
+
+    /** "Call Mom on WhatsApp": uses WhatsApp's own contact entry when it exists, else opens the chat and taps Call. */
+    fun whatsappCall(who: String, video: Boolean): Reply {
+        val pkg = whatsappPackages.firstOrNull { installed(it) } ?: return Reply("WhatsApp isn't installed on this phone.")
+        if (!granted(Manifest.permission.READ_CONTACTS)) {
+            return Reply("I need Contacts permission to find $who. You can allow it in HexBot's Setup tab.")
+        }
+        val mime = if (video) "vnd.android.cursor.item/vnd.com.whatsapp.video.call"
+        else "vnd.android.cursor.item/vnd.com.whatsapp.voip.call"
+
+        val uri = ContactsContract.Data.CONTENT_URI
+        val idCol = ContactsContract.Data._ID
+        val nameCol = ContactsContract.Data.DISPLAY_NAME
+        val mimeCol = ContactsContract.Data.MIMETYPE
+        val rows = ArrayList<Contact>()
+        ctx.contentResolver.query(uri, arrayOf(idCol, nameCol), "$mimeCol=? AND $nameCol LIKE ?", arrayOf(mime, "%$who%"), null)?.use { c ->
+            while (c.moveToNext() && rows.size < 50) rows.add(Contact(c.getString(1).orEmpty(), c.getLong(0).toString()))
+        }
+        val row = best(rows, who)
+        val kind = if (video) "video call" else "call"
+        if (row != null) {
+            try {
+                launch(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(Uri.parse("content://com.android.contacts/data/${row.value}"), mime)
+                        .setPackage(pkg)
+                )
+                return Reply("Starting a WhatsApp $kind to ${row.name}." + overlayHint())
+            } catch (e: Exception) {
+                // fall through to the chat screen
+            }
+        }
+
+        val phone = findPhone(who) ?: return Reply("I couldn't find $who in your contacts.")
+        val svc = HexAccessibilityService.instance
+        svc?.armCall(pkg, video)
+        launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${phone.value.filter { it.isDigit() }}")).setPackage(pkg))
+        return if (svc != null) {
+            Reply("Opening WhatsApp to $kind ${phone.name}." + overlayHint())
+        } else {
+            Reply("I opened ${phone.name}'s WhatsApp chat. Tap the call button. (Phone control in Setup can do it for you.)" + overlayHint())
+        }
+    }
+
     // ------------------------------------------------------------------ contacts & numbers
 
     private fun directNumber(to: String): String? {

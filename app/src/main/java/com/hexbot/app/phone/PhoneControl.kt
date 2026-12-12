@@ -26,45 +26,54 @@ object PhoneControl {
     private const val OVERLAY = " If nothing opened, allow Display over other apps for HexBot."
 
     suspend fun toggle(ctx: Context, what: Toggleable, on: Boolean): String = when (what) {
-        Toggleable.WIFI -> flip(ctx, Settings.ACTION_WIFI_SETTINGS, listOf("wi-fi", "wifi"), on, "Wi-Fi", true)
-        Toggleable.BLUETOOTH -> flip(ctx, Settings.ACTION_BLUETOOTH_SETTINGS, listOf("bluetooth"), on, "Bluetooth", true)
+        Toggleable.WIFI -> flip(ctx, what, Settings.ACTION_WIFI_SETTINGS, listOf("wi-fi", "wifi"), on, "Wi-Fi", true, emptyList(), listOf("wi-fi", "wifi", "internet"))
+        Toggleable.BLUETOOTH -> flip(ctx, what, Settings.ACTION_BLUETOOTH_SETTINGS, listOf("bluetooth"), on, "Bluetooth", true, emptyList(), listOf("bluetooth"))
         Toggleable.AIRPLANE -> flip(
-            ctx, Settings.ACTION_AIRPLANE_MODE_SETTINGS, listOf("airplane", "aeroplane", "flight mode"), on, "Airplane mode", true,
+            ctx, what, Settings.ACTION_AIRPLANE_MODE_SETTINGS, listOf("airplane", "aeroplane", "flight mode"), on, "Airplane mode", true,
+            emptyList(), listOf("airplane", "aeroplane", "flight mode"),
         )
         Toggleable.DATA -> flip(
-            ctx, Settings.ACTION_DATA_ROAMING_SETTINGS, listOf("mobile data", "cellular data"), on, "Mobile data", false, listOf("roaming"),
+            ctx, what, Settings.ACTION_DATA_ROAMING_SETTINGS, listOf("mobile data", "cellular data"), on, "Mobile data", false,
+            listOf("roaming"), listOf("mobile data", "cellular data"),
         )
         Toggleable.INTERNET -> {
-            val a = flip(ctx, Settings.ACTION_WIFI_SETTINGS, listOf("wi-fi", "wifi"), on, "Wi-Fi", true)
-            val b = flip(ctx, Settings.ACTION_DATA_ROAMING_SETTINGS, listOf("mobile data", "cellular data"), on, "Mobile data", false, listOf("roaming"))
+            val a = toggle(ctx, Toggleable.WIFI, on)
+            val b = toggle(ctx, Toggleable.DATA, on)
             "$a $b"
         }
         Toggleable.FLASHLIGHT -> "" // handled directly by the Executor
     }
 
     private suspend fun flip(
-        ctx: Context, action: String, hints: List<String>, on: Boolean, name: String, firstSwitch: Boolean,
-        avoid: List<String> = emptyList(),
+        ctx: Context, what: Toggleable, action: String, hints: List<String>, on: Boolean, name: String, firstSwitch: Boolean,
+        avoid: List<String>, qsHints: List<String>,
     ): String {
+        val state = if (on) "on" else "off"
+        // Ask Android first: if it's already the way you want, there is nothing to press.
+        if (SystemState.isOn(ctx, what) == on) return "$name was already $state."
+
+        val svc = HexAccessibilityService.instance
         try {
             open(ctx, Intent(action))
         } catch (e: Exception) {
-            return "I couldn't open the $name settings on this phone."
+            if (svc == null) return "I couldn't open the $name settings on this phone."
         }
-        val svc = HexAccessibilityService.instance
-            ?: return "I opened $name settings.$NO_SERVICE"
-        val state = if (on) "on" else "off"
-        val result = svc.setSwitch(hints, avoid, on, firstSwitch)
-        if (result == SwitchResult.NOT_FOUND) {
-            // Kept only in the in-app chat (memory), so a failure can be diagnosed.
-            HexLog.add("hex", "(debug) I saw: " + svc.describeScreen())
+        if (svc == null) return "I opened $name settings.$NO_SERVICE"
+
+        val probe = { SystemState.isOn(ctx, what) }
+        var result = svc.setSwitch(hints, avoid, on, firstSwitch, probe)
+        if (result == SwitchResult.NOT_FOUND || result == SwitchResult.STUCK) {
+            if (result == SwitchResult.NOT_FOUND) HexLog.add("hex", "(debug) I saw: " + svc.describeScreen())
+            // Backup plan: the Quick Settings panel.
+            val viaPanel = svc.quickToggle(qsHints, on, probe)
+            if (viaPanel == SwitchResult.DONE || viaPanel == SwitchResult.ALREADY || viaPanel == SwitchResult.TAPPED) result = viaPanel
         }
         return when (result) {
             SwitchResult.DONE -> "$name is now $state."
             SwitchResult.ALREADY -> "$name was already $state."
             SwitchResult.TAPPED -> "I tapped the $name switch, but I can't tell if it changed. Please check."
-            SwitchResult.STUCK -> "I tapped the $name switch, but it didn't change. Please flip it yourself."
-            SwitchResult.NOT_FOUND -> "I opened $name settings but couldn't find the switch, so please flip it yourself.$OVERLAY"
+            SwitchResult.STUCK -> "I tapped the $name switch, but Android says it's still not $state. Please flip it yourself."
+            SwitchResult.NOT_FOUND -> "I couldn't find the $name switch, so please flip it yourself.$OVERLAY"
         }
     }
 

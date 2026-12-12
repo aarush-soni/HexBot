@@ -12,4 +12,14 @@ object VoiceState {
 
     /** The last thing the recognizer heard (live captions). */
     val caption = MutableStateFlow("")
+
+    /** HexBot just asked a question (yes/no, "what should it say?") and should listen for the answer without "Hey Hex". */
+    @Volatile var followUp = false
+    @Volatile var followUpAt = 0L
+
+    /** While true, the microphone is released (during a phone call, so HexBot never gets in the way). */
+    val paused = MutableStateFlow(false)
+
+    /** When you last spoke to HexBot or HexBot last answered. Used to decide whether to greet you with "Yes, sir". */
+    @Volatile var lastInteractionAt = 0L
 }

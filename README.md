@@ -7,7 +7,7 @@
 
 ---
 
-## What works in v0.4
+## What works in v0.5
 
 | Say… | What happens |
 |---|---|
@@ -29,7 +29,10 @@
 | `Hex, what's the weather` / `weather in Paris tomorrow` | Weather for a named place, or **where you are** if you name none |
 | `Hex, where am I` | Tells you your street, area and city |
 | `Hex, send a WhatsApp to Mom saying I'll be late` | Asks “Send …? yes/no”, then sends (WhatsApp, SMS or email) |
-| `Hex, turn off Wi-Fi` / `Bluetooth` / `mobile data` / `airplane mode` | Flips it through **Phone control** |
+| `Hex, turn off Wi-Fi` / `Bluetooth` / `mobile data` / `airplane mode` | Flips it through **Phone control** (it asks Android for the real state first) |
+| `Hex, call Mom on WhatsApp` / `video call Mom on WhatsApp` | WhatsApp voice or video call |
+| `Hex, play Arijit Singh songs on YouTube` / `search YouTube for lofi beats` | Plays the top video, or shows the results |
+| *(a call comes in)* | HexBot says “Incoming call from Mom. Should I pick it up?” — say **yes** to answer, **no** to reject |
 | `Hex, close Instagram` | Force-stops the app through **Phone control** |
 | `Hex, remember that mom means Priya Sharma` | Learns nicknames for apps and contacts |
 
@@ -69,6 +72,21 @@ The service **ignores every screen event unless a command you just gave needs it
 Limits: it matches English button labels, and phone makers (Samsung, Xiaomi…) lay Settings out differently, so it is best-effort.
 If it can't find a switch it tells you and leaves the Settings page open. Google Play restricts Accessibility apps, so this
 feature is for GitHub distribution; a Play version would need it changed or removed.
+
+### New in v0.5
+
+* **Spoken reminders:** reminders, timers and timetable items pop up *and* are spoken (“Time for Maths!”). Alarms still ring.
+* **Daily timetable table:** Plan tab → *Daily timetable*. Add a row per activity with a start time (end time optional) and press Save.
+  HexBot says it out loud every day.
+* **Voices:** Setup → *Voice* lists the English voices installed on your phone (tap to hear it) and a pitch choice. Install more
+  voices in Android's text-to-speech settings.
+* **“Yes, sir / Yes, ma'am”:** HexBot asks once how to address you. After “Hey Hex” it answers with that if your last interaction
+  was 2+ minutes ago; otherwise it just buzzes, as before.
+* **Incoming calls:** works from the call's notification (phone, WhatsApp, Instagram…), so it needs **Notification access**, and HexBot
+  must be listening. For normal calls, allow **Answer phone calls** in Setup. After you answer, HexBot lets go of the microphone and
+  returns by itself when the call ends. Turn this off in Setup → *Incoming calls*.
+* **WhatsApp calls:** uses WhatsApp's own contact entry (needs Contacts permission and the contact synced with WhatsApp). If that
+  isn't found, it opens the chat and Phone control taps the call button.
 
 ### Messages
 

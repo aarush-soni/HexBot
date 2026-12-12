@@ -55,6 +55,7 @@ fun PlanScreen(entries: List<Reminder>, onDelete: (Reminder) -> Unit, onTest: ()
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item { ScreenTitle("Plan", "Reminders, timers and your study timetable") }
+        item { TimetableEditor() }
 
         if (entries.isEmpty()) {
             item {
@@ -106,6 +107,7 @@ private fun PlanRow(r: Reminder, onDelete: (Reminder) -> Unit) {
     val (label, color) = when (r.kind) {
         "alarm" -> "ALARM" to HexRed
         "study" -> "STUDY" to HexAmber
+        "table" -> "DAILY" to HexAmber
         else -> "REMINDER" to HexGreen
     }
     Panel {

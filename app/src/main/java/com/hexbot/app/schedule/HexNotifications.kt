@@ -86,6 +86,7 @@ object HexNotifications {
                 when (kind) {
                     "alarm" -> "HexBot alarm"
                     "study" -> "HexBot study timetable"
+                    "table" -> "HexBot timetable"
                     else -> "HexBot reminder"
                 }
             )

@@ -12,11 +12,11 @@ object Net {
     /** Honest identity for public APIs (Nominatim's policy requires one). */
     const val API_UA = "HexBot/0.4 (open-source Android assistant; https://github.com/aarush-soni/HexBot)"
 
-    fun get(url: String): String {
+    fun get(url: String, ua: String = API_UA): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 12_000
-            setRequestProperty("User-Agent", API_UA)
+            setRequestProperty("User-Agent", ua)
             setRequestProperty("Accept-Language", "en")
         }
         try {

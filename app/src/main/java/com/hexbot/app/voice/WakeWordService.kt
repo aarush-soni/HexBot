@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
@@ -28,6 +29,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -50,10 +52,6 @@ import org.vosk.Recognizer
 class WakeWordService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loop: Job? = null
-
-    /** Set when HexBot just asked a question (yes/no, "what should it say?"), so it listens again without "Hey Hex". */
-    @Volatile private var followUp = false
-    @Volatile private var followUpAt = 0L
 
     private class WakeHit(val wakeWords: Int, val hasCommand: Boolean)
 
@@ -181,9 +179,29 @@ class WakeWordService : Service() {
             /** "Hey Hex" was said on its own. Get the command with the accurate recognizer, or offline. */
             suspend fun twoStep(isFollowUp: Boolean = false) {
                 lastTrigger = System.currentTimeMillis()
-                val useGoogle = Store(ctx).engine == "google" && CommandRecognizer.available(ctx)
+                val store = Store(ctx)
+                val greeting = when (store.honorific) {
+                    "sir" -> "Yes, sir"
+                    "maam" -> "Yes, ma'am"
+                    else -> null
+                }
+                // Greet by voice only if the last interaction was at least 2 minutes ago; otherwise the usual buzz.
+                val greet = !isFollowUp && greeting != null &&
+                    lastTrigger - VoiceState.lastInteractionAt >= GREET_GAP_MS
+                VoiceState.lastInteractionAt = lastTrigger
+                val useGoogle = store.engine == "google" && CommandRecognizer.available(ctx)
                 if (useGoogle) {
-                    buzz()
+                    if (greet) {
+                        Speaker.say(greeting!!)
+                        delay(300)
+                        var waited = 0
+                        while (Speaker.isBusy() && waited < 3000) {
+                            delay(100)
+                            waited += 100
+                        }
+                    } else if (!isFollowUp) {
+                        buzz()
+                    }
                     VoiceState.status.value = "Listening for your command…"
                     VoiceState.caption.value = ""
                     VoiceState.level.value = 0f
@@ -211,11 +229,40 @@ class WakeWordService : Service() {
                 } else {
                     armedUntil = lastTrigger + ARMED_MS
                     VoiceState.status.value = "Yes? I'm listening…"
-                    if (!isFollowUp) Speaker.say("Yes?")
+                    if (!isFollowUp) Speaker.say(if (greet) greeting!! else "Yes?")
                 }
             }
 
+            /** During a phone call: let go of the microphone, and take it back when the call is over. */
+            suspend fun pauseForCall() {
+                a.stop()
+                VoiceState.level.value = 0f
+                VoiceState.status.value = "Paused during your call"
+                val am = getSystemService(AudioManager::class.java)
+                val begin = System.currentTimeMillis()
+                var normalSince = 0L
+                while (currentCoroutineContext().isActive && VoiceState.paused.value) {
+                    delay(500)
+                    val t = System.currentTimeMillis()
+                    if (am.mode != AudioManager.MODE_NORMAL) normalSince = 0L
+                    else if (normalSince == 0L) normalSince = t
+                    // Back to normal audio for 3 seconds (after at least 8) means the call has ended.
+                    if (t - begin > 8_000 && normalSince != 0L && t - normalSince > 3_000) VoiceState.paused.value = false
+                    if (t - begin > 4 * 3_600_000L) VoiceState.paused.value = false
+                }
+                a.startRecording()
+                full.reset()
+                wake.reset()
+                fText = null
+                gHit = null
+                idle()
+            }
+
             while (currentCoroutineContext().isActive) {
+                if (VoiceState.paused.value) {
+                    pauseForCall()
+                    continue
+                }
                 val n = a.read(buf, 0, buf.size)
                 if (n <= 0) continue
 
@@ -231,16 +278,16 @@ class WakeWordService : Service() {
                     fText = null
                     gHit = null
                     wasBusy = false
-                    if (followUp) {
-                        followUp = false
+                    if (VoiceState.followUp) {
+                        VoiceState.followUp = false
                         twoStep(isFollowUp = true) // answer to HexBot's question: no "Hey Hex" needed
                     }
                     continue
                 }
 
                 // Safety net: if the "I asked a question" speech was too short to notice, still listen for the answer.
-                if (followUp && System.currentTimeMillis() - followUpAt > 3500) {
-                    followUp = false
+                if (VoiceState.followUp && System.currentTimeMillis() - VoiceState.followUpAt > 3500) {
+                    VoiceState.followUp = false
                     full.reset()
                     wake.reset()
                     twoStep(isFollowUp = true)
@@ -369,6 +416,7 @@ class WakeWordService : Service() {
     private fun dispatch(heard: String) {
         scope.launch {
             VoiceState.status.value = "Working on it…"
+            VoiceState.lastInteractionAt = System.currentTimeMillis()
             HexLog.add("you", heard)
             val reply = try {
                 Executor(applicationContext).handle(heard)
@@ -376,8 +424,9 @@ class WakeWordService : Service() {
                 Reply("Sorry, something went wrong.")
             }
             HexLog.add("hex", reply.text)
-            followUp = reply.expectReply
-            followUpAt = System.currentTimeMillis()
+            VoiceState.followUp = reply.expectReply
+            VoiceState.followUpAt = System.currentTimeMillis()
+            VoiceState.lastInteractionAt = System.currentTimeMillis()
             Speaker.say(reply.speech)
             if (VoiceState.listening.value) idle()
         }
@@ -389,6 +438,7 @@ class WakeWordService : Service() {
         private const val SAMPLE_RATE = 16000
         private const val ARMED_MS = 7000L
         private const val COOLDOWN_MS = 2500L
+        private const val GREET_GAP_MS = 120_000L
 
         /** The only things the wake recognizer is allowed to hear. Everything else becomes [unk]. */
         private const val WAKE_GRAMMAR =
