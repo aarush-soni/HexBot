@@ -70,30 +70,47 @@ class Executor(context: Context) {
 
     /** HexBot's own understanding first. Only if it has no idea does the optional AI helper get a go. */
     private suspend fun runOrAsk(raw: String, parsed: Command): Reply {
-        if (parsed is Command.Unknown) askAi(raw)?.let { return it }
+        if (parsed is Command.Unknown) {
+            val said = CommandParser.splitWake(raw).second.ifBlank { raw }
+            // 1) something the AI taught me before: no AI needed
+            LearnedPhrases.match(store.learnedRules(), said)?.let { learned ->
+                runAll(learned.split(LearnedPhrases.SEP))?.let { return it }
+            }
+            // 2) ask the AI helper (if the user set it up)
+            askAi(said)?.let { return it }
+        }
         return run(resolveAliases(parsed))
     }
 
-    private suspend fun askAi(raw: String): Reply? {
+    private suspend fun runAll(items: List<String>): Reply? {
+        val replies = ArrayList<Reply>()
+        for (item in items) {
+            val c = resolveAliases(CommandParser.parse(item))
+            if (c is Command.Unknown) continue
+            replies += run(c)
+        }
+        if (replies.isEmpty()) return null
+        return Reply(
+            text = replies.joinToString("\n") { it.text },
+            speech = replies.joinToString(" ") { it.speech },
+            expectReply = replies.last().expectReply,
+        )
+    }
+
+    private suspend fun askAi(said: String): Reply? {
         val key = store.aiKey ?: return null
         if (!store.aiEnabled) return null
-        val said = CommandParser.splitWake(raw).second.ifBlank { raw }
-        return when (val r = withContext(Dispatchers.IO) { AiBrain.ask(key, store.aiModel, said) }) {
+        return when (val r = withContext(Dispatchers.IO) { AiBrain.ask(key, store.aiModel, said, store.honorific) }) {
             is AiBrain.Result.Answer -> Reply(r.text)
             is AiBrain.Result.Failed -> Reply(AiBrain.explain(r.reason))
             is AiBrain.Result.Commands -> {
-                val replies = ArrayList<Reply>()
-                for (item in r.items) {
-                    val c = resolveAliases(CommandParser.parse(item))
-                    if (c is Command.Unknown) continue
-                    replies += run(c)
+                val ok = r.items.all { CommandParser.parse(it) !is Command.Unknown }
+                val reply = runAll(r.items)
+                // Learn it, so next time (and for similar sentences) the AI isn't needed.
+                if (ok && reply != null) {
+                    LearnedPhrases.makeRule(said, r.items)?.let { store.addLearned(it) }
                 }
-                if (replies.isEmpty()) null
-                else Reply(
-                    text = replies.joinToString("\n") { it.text },
-                    speech = replies.joinToString(" ") { it.speech },
-                    expectReply = replies.last().expectReply,
-                )
+                reply
             }
         }
     }
@@ -575,8 +592,14 @@ class Executor(context: Context) {
     private suspend fun spotify(c: Command.Spotify): Reply {
         if (!spotifyInstalled()) return Reply("Spotify isn't installed on this phone.")
         if (c.kind == SpotifyKind.LIKED) return openLikedSongs()
+        val am = ctx.getSystemService(AudioManager::class.java)
 
         val q = c.query
+        if (q != null && c.kind == SpotifyKind.SEARCH) {
+            // Only when asked to search: show the results, don't play.
+            startNewTask(Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + Uri.encode(q))).setPackage(spotifyPkg))
+            return Reply("Searching Spotify for $q.")
+        }
         if (q != null) {
             val playlist = c.kind == SpotifyKind.PLAYLIST
             val i = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
@@ -588,7 +611,19 @@ class Executor(context: Context) {
                 .putExtra(android.app.SearchManager.QUERY, q)
             if (playlist) i.putExtra("android.intent.extra.playlist", q)
             startNewTask(i)
-            return Reply("Asking Spotify to play $q." + overlayHint())
+            delay(3500)
+            mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
+            delay(1200)
+            if (am.isMusicActive) return Reply("Playing $q on Spotify.")
+            // Spotify only showed the search results: press play / the top result for you.
+            val svc = com.hexbot.app.phone.HexAccessibilityService.instance
+            if (svc != null) {
+                val seen = svc.autoPlay { am.isMusicActive }
+                if (am.isMusicActive) return Reply("Playing $q on Spotify.")
+                HexLog.add("hex", "(debug) Spotify screen: $seen")
+                return Reply("Spotify is showing $q but I couldn't press play. Tap it once." + overlayHint())
+            }
+            return Reply("Spotify is showing $q. Turn on Phone control in Setup so I can press play for you." + overlayHint())
         }
 
         // No song named: carry on with whatever was playing last, else Liked Songs.
@@ -598,7 +633,6 @@ class Executor(context: Context) {
         delay(2500)
         mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
         delay(1800)
-        val am = ctx.getSystemService(AudioManager::class.java)
         return if (am.isMusicActive) Reply("Resuming Spotify.") else openLikedSongs()
     }
 

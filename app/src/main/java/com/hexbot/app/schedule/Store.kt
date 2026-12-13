@@ -127,6 +127,21 @@ class Store(context: Context) {
             prefs.edit().putBoolean("ai_enabled", value).apply()
         }
 
+    // ---- phrases HexBot learned from the AI helper (stay on this phone) ----
+
+    fun learnedRules(): List<com.hexbot.app.brain.LearnedPhrases.Rule> =
+        com.hexbot.app.brain.LearnedPhrases.deserialize(prefs.getString("learned", "") ?: "")
+
+    @Synchronized
+    fun addLearned(rule: com.hexbot.app.brain.LearnedPhrases.Rule) {
+        val rules = learnedRules().filter { it.pattern != rule.pattern } + rule
+        prefs.edit().putString("learned", com.hexbot.app.brain.LearnedPhrases.serialize(rules.takeLast(300))).apply()
+    }
+
+    fun clearLearned() {
+        prefs.edit().remove("learned").apply()
+    }
+
     /** How commands are understood after "Hey Hex": "google" (accurate) or "offline" (private). */
     var engine: String
         get() = prefs.getString("engine", "google") ?: "google"

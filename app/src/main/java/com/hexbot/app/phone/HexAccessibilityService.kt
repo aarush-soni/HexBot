@@ -67,6 +67,40 @@ class HexAccessibilityService : AccessibilityService() {
     /** Press the big Play button in [pkg] (Spotify's Liked Songs page). */
     fun armPlay(pkg: String) = armTap(pkg, emptyList(), listOf("play"), emptySet())
 
+    /**
+     * Spotify showed a result page instead of playing: press Play, or the top result, a few times
+     * until [isPlaying] says music started. Returns a short description of the screen if it failed.
+     */
+    suspend fun autoPlay(isPlaying: () -> Boolean): String {
+        val play = Regex("^(play|shuffle play)$", RegexOption.IGNORE_CASE)
+        val top = Regex("^(top result|songs?|playlists?)\\b", RegexOption.IGNORE_CASE)
+        repeat(5) { attempt ->
+            if (isPlaying()) return ""
+            var target: AccessibilityNodeInfo? = null
+            for (root in roots()) {
+                collect(root) { n ->
+                    val label = (n.contentDescription?.toString() ?: n.text?.toString()).orEmpty().trim()
+                    if (target == null && label.isNotEmpty() && play.matches(label)) target = n
+                }
+            }
+            if (target == null && attempt >= 2) {
+                for (root in roots()) {
+                    var seenHeader = false
+                    collect(root) { n ->
+                        val label = n.text?.toString().orEmpty().trim()
+                        if (target == null) {
+                            if (seenHeader && label.isNotEmpty() && (n.isClickable || n.parent?.isClickable == true)) target = n
+                            if (top.containsMatchIn(label)) seenHeader = true
+                        }
+                    }
+                }
+            }
+            target?.let { click(it) }
+            delay(1500)
+        }
+        return if (isPlaying()) "" else describeScreen()
+    }
+
     private fun armTap(pkg: String, ids: List<String>, labels: List<String>, then: Set<String>) {
         armedIds = ids
         armedLabels = labels

@@ -50,7 +50,7 @@ enum class AudioStream { MEDIA, RING, ALARM, NOTIFICATION }
 
 enum class Toggleable { WIFI, BLUETOOTH, DATA, AIRPLANE, INTERNET, FLASHLIGHT }
 
-enum class SpotifyKind { ANY, PLAYLIST, LIKED }
+enum class SpotifyKind { ANY, PLAYLIST, LIKED, SEARCH }
 
 enum class MediaAction { PLAY, PAUSE, NEXT, PREVIOUS }
 

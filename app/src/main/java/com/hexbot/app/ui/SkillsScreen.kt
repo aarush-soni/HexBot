@@ -47,7 +47,7 @@ private val SKILLS = listOf(
     ),
     Skill(
         "Music", "Spotify and media controls.",
-        listOf("Play Kesariya on Spotify", "Play my liked songs", "Pause", "Next song"),
+        listOf("Play Kesariya on Spotify", "Search Kesariya on Spotify", "Play my liked songs", "Pause", "Next song"),
     ),
     Skill(
         "Your phone", "Volume, flashlight and notifications.",

@@ -72,7 +72,9 @@ object CommandParser {
     private val MEDIA_PLAY = re("^(?:resume|resume (?:the )?(?:music|song|playback)|continue (?:the )?music|unpause)$")
     private val SPOTIFY_ANY = re("^(?:please )?(?:play spotify|resume spotify|spotify|play (?:some |my )?(?:music|songs?)|play something|play a song)$")
     private val SPOTIFY_ON = re("^(?:please )?(?:play|put on|start playing)\\s+(.+?)\\s+(?:on|in|using|with|from)\\s+spotify$")
-    private val SPOTIFY_PRE = re("^(?:please )?spotify\\s+(?:play|search(?: for)?)\\s+(.+)$")
+    private val SPOTIFY_SEARCH = re("^(?:please )?(?:search|find|look up|look for)(?: for)?\\s+(.+?)\\s+(?:on|in|using|with) spotify$")
+    private val SPOTIFY_SEARCH_PRE = re("^(?:please )?spotify\\s+(?:search|find)(?: for)?\\s+(.+)$")
+    private val SPOTIFY_PRE = re("^(?:please )?spotify\\s+play\\s+(.+)$")
     private val PLAY_BARE = re("^(?:please )?(?:play|put on)\\s+(.+)$")
     private val LIKED = re("\\b(?:liked|favou?rite) (?:songs|music|tracks)\\b|\\bmy likes\\b")
 
@@ -382,6 +384,7 @@ object CommandParser {
 
     private fun spotify(t: String): Command? {
         if (SPOTIFY_ANY.matches(t)) return Command.Spotify(null, SpotifyKind.ANY)
+        (SPOTIFY_SEARCH.find(t) ?: SPOTIFY_SEARCH_PRE.find(t))?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { return Command.Spotify(it, SpotifyKind.SEARCH) }
         val q = (SPOTIFY_ON.find(t) ?: SPOTIFY_PRE.find(t) ?: PLAY_BARE.find(t))?.groupValues?.get(1)?.trim() ?: return null
         if (q.isEmpty()) return null
         return when {

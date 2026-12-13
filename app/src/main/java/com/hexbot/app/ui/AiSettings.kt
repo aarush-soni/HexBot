@@ -33,6 +33,7 @@ fun AiSettingsPanel() {
     var model by remember { mutableStateOf(store.aiModel) }
     var enabled by remember { mutableStateOf(store.aiEnabled) }
     var status by remember { mutableStateOf("") }
+    var learned by remember { mutableStateOf(store.learnedRules().size) }
 
     Panel {
         Text("AI helper (optional)", color = HexText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -43,7 +44,7 @@ fun AiSettingsPanel() {
             fontSize = 13.sp,
         )
         Text(
-            "Privacy: the key stays on this phone only. Only when the AI helper is used, the words you said are sent to Google's Gemini service. " +
+            "Privacy: the key stays on this phone only. HexBot hides emails, long numbers and passwords before anything is sent, and the AI is told nothing about your phone, contacts or location. Only when the AI helper is used, the words you said are sent to Google's Gemini service. " +
                 "Leave the key empty to keep HexBot fully on its own.",
             color = HexMuted,
             fontSize = 12.sp,
@@ -90,5 +91,12 @@ fun AiSettingsPanel() {
             }
         }
         if (status.isNotEmpty()) Text(status, color = HexMuted, fontSize = 13.sp)
+        Text(
+            "Learned from the AI: $learned phrase${if (learned == 1) "" else "s"}. HexBot remembers what the AI worked out, " +
+                "so the same kind of sentence next time is handled on the phone without asking the AI again.",
+            color = HexMuted,
+            fontSize = 12.sp,
+        )
+        if (learned > 0) ActionPill("Forget learned phrases") { store.clearLearned(); learned = 0 }
     }
 }
