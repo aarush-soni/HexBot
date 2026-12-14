@@ -149,13 +149,14 @@ class WakeWordService : Service() {
             val minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
             )
-            val a = AudioRecord(
+            fun newRecord() = AudioRecord(
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
                 maxOf(minBuf, 8192) * 2,
             )
+            var a = newRecord()
             audio = a
             if (a.state != AudioRecord.STATE_INITIALIZED) {
                 failure = "Couldn't open the microphone. Is another app using it?"
@@ -266,10 +267,13 @@ class WakeWordService : Service() {
                 if (VoiceState.micHold) {
                     // Volume change in progress: let go of the microphone for a moment, then take it back.
                     a.stop()
+                    a.release()   // fully close the microphone, not just pause it
                     VoiceState.level.value = 0f
                     val began = System.currentTimeMillis()
                     while (currentCoroutineContext().isActive && VoiceState.micHold && System.currentTimeMillis() - began < 8_000) delay(100)
                     VoiceState.micHold = false
+                    a = newRecord()
+                    audio = a
                     a.startRecording()
                     full.reset()
                     wake.reset()

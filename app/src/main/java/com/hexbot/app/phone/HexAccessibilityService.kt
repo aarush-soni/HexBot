@@ -113,6 +113,44 @@ class HexAccessibilityService : AccessibilityService() {
         return if (isPlaying()) "" else describeScreen()
     }
 
+    /**
+     * Last resort for volume: with Settings > Sound open, move the "Media" slider like a finger would.
+     * Returns "" on success, otherwise a short description of the sliders it saw.
+     */
+    suspend fun setMediaSlider(percent: Int): String {
+        repeat(6) {
+            val sliders = ArrayList<AccessibilityNodeInfo>()
+            for (root in roots()) collect(root) { n -> if (n.rangeInfo != null) sliders.add(n) }
+            fun labelOf(n: AccessibilityNodeInfo): String {
+                val sb = StringBuilder()
+                sb.append(n.contentDescription ?: "").append(' ').append(n.text ?: "")
+                var p: AccessibilityNodeInfo? = n.parent
+                var up = 0
+                while (p != null && up < 2) {
+                    collect(p) { c -> sb.append(' ').append(c.text ?: "").append(' ').append(c.contentDescription ?: "") }
+                    p = p.parent
+                    up++
+                }
+                return sb.toString().lowercase()
+            }
+            val media = sliders.firstOrNull { val l = labelOf(it); l.contains("media") && !l.contains("call") }
+            if (media != null) {
+                val ri = media.rangeInfo
+                val value = ri.min + (ri.max - ri.min) * percent / 100f
+                val args = android.os.Bundle().apply {
+                    putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, value)
+                }
+                return if (media.performAction(AccessibilityNodeInfo.ACTION_SET_PROGRESS, args)) "" else "slider refused"
+            }
+            delay(700)
+        }
+        val seen = ArrayList<String>()
+        for (root in roots()) collect(root) { n -> if (n.rangeInfo != null && seen.size < 6) seen.add("slider:" + (n.contentDescription ?: n.text ?: n.className)) }
+        return "no media slider | " + seen.joinToString(" | ") + " || " + describeScreen()
+    }
+
+    suspend fun goBack(times: Int) = back(times)
+
     private fun armTap(pkg: String, ids: List<String>, labels: List<String>, then: Set<String>) {
         armedIds = ids
         armedLabels = labels
