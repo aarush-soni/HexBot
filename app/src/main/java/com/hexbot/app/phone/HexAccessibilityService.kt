@@ -140,7 +140,7 @@ class HexAccessibilityService : AccessibilityService() {
                 val args = android.os.Bundle().apply {
                     putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, value)
                 }
-                return if (media.performAction(AccessibilityNodeInfo.ACTION_SET_PROGRESS, args)) "" else "slider refused"
+                return if (media.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args)) "" else "slider refused"
             }
             delay(700)
         }
