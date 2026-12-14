@@ -461,24 +461,6 @@ class Executor(context: Context) {
                 } catch (e: Exception) { trail += "(err)" }
                 if (satisfied()) via = "controller"
             }
-            // Last resort (Settings slider), only for "set to N percent" on the media stream.
-            if (!satisfied() && c.action == VolumeAction.SET && c.stream == AudioStream.MEDIA) {
-                val svc = com.hexbot.app.phone.HexAccessibilityService.instance
-                if (svc != null) {
-                    trail += ">slider"
-                    try {
-                        startNewTask(Intent(Settings.ACTION_SOUND_SETTINGS))
-                        delay(1500)
-                        val note = svc.setMediaSlider(c.percent ?: 50)
-                        delay(500)
-                        svc.goBack(2)
-                        if (note.isNotEmpty()) HexLog.add("hex", "(debug) slider: $note")
-                        if (satisfied() || Math.abs(100 * am.getStreamVolume(stream) / max - (c.percent ?: 50)) <= 8) via = "slider"
-                    } catch (e: Exception) {
-                        trail += "(err)"
-                    }
-                }
-            }
             var diag = ""
             if (!satisfied()) {
                 diag = " [debug: trail=$trail before=$before target=$target now=${am.getStreamVolume(stream)} max=$max mode=${am.mode} " +
