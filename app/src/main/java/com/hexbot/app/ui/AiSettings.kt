@@ -83,7 +83,7 @@ fun AiSettingsPanel() {
                     scope.launch {
                         val r = withContext(Dispatchers.IO) { AiBrain.ask(k, model, "what is two plus two") }
                         status = when (r) {
-                            is AiBrain.Result.Failed -> AiBrain.explain(r.reason)
+                            is AiBrain.Result.Failed -> AiBrain.explain(r.reason) + " (" + r.detail + ")"
                             else -> "Works. (Remember to press Save.)"
                         }
                     }

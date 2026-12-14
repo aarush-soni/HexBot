@@ -73,30 +73,42 @@ class HexAccessibilityService : AccessibilityService() {
      */
     suspend fun autoPlay(isPlaying: () -> Boolean): String {
         val play = Regex("^(play|shuffle play)$", RegexOption.IGNORE_CASE)
-        val top = Regex("^(top result|songs?|playlists?)\\b", RegexOption.IGNORE_CASE)
-        repeat(5) { attempt ->
+        val header = Regex("^(top result|songs?|playlists?)$", RegexOption.IGNORE_CASE)
+        val metrics = resources.displayMetrics
+        val limit = (metrics.heightPixels * 0.78f).toInt()   // below this is Spotify's mini player: never touch it
+        val r = android.graphics.Rect()
+        fun usable(n: AccessibilityNodeInfo): Boolean {
+            n.getBoundsInScreen(r)
+            val id = n.viewIdResourceName.orEmpty().lowercase()
+            return r.top in 0 until limit && !id.contains("mini") && !id.contains("now_playing") && !id.contains("player_controls")
+        }
+        repeat(5) {
             if (isPlaying()) return ""
             var target: AccessibilityNodeInfo? = null
+            // 1) the first result row under "Top result" / "Songs"
             for (root in roots()) {
+                var seenHeader = false
                 collect(root) { n ->
-                    val label = (n.contentDescription?.toString() ?: n.text?.toString()).orEmpty().trim()
-                    if (target == null && label.isNotEmpty() && play.matches(label)) target = n
+                    val label = n.text?.toString().orEmpty().trim()
+                    if (target == null) {
+                        if (seenHeader && label.isNotEmpty() && !header.matches(label) && usable(n) &&
+                            (n.isClickable || n.parent?.isClickable == true)
+                        ) target = n
+                        if (header.matches(label)) seenHeader = true
+                    }
                 }
             }
-            if (target == null && attempt >= 2) {
+            // 2) on an album / artist / playlist page: the big Play button (not the mini player)
+            if (target == null) {
                 for (root in roots()) {
-                    var seenHeader = false
                     collect(root) { n ->
-                        val label = n.text?.toString().orEmpty().trim()
-                        if (target == null) {
-                            if (seenHeader && label.isNotEmpty() && (n.isClickable || n.parent?.isClickable == true)) target = n
-                            if (top.containsMatchIn(label)) seenHeader = true
-                        }
+                        val label = (n.contentDescription?.toString() ?: n.text?.toString()).orEmpty().trim()
+                        if (target == null && label.isNotEmpty() && play.matches(label) && usable(n)) target = n
                     }
                 }
             }
             target?.let { click(it) }
-            delay(1500)
+            delay(1800)
         }
         return if (isPlaying()) "" else describeScreen()
     }

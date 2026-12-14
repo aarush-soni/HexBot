@@ -15,7 +15,7 @@ object AiBrain {
     sealed interface Result {
         data class Commands(val items: List<String>) : Result
         data class Answer(val text: String) : Result
-        data class Failed(val reason: String) : Result
+        data class Failed(val reason: String, val detail: String = "") : Result
     }
 
     private val PROMPT = """
@@ -101,24 +101,45 @@ Answers must be at most 2 short sentences, plain text, with no markdown or lists
                     put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", utterance))))
                 },
             )
-            .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("temperature", 0.2))
-
-        return try {
-            val (code, text) = Net.postJson(
-                "https://generativelanguage.googleapis.com/v1beta/models/$safeModel:generateContent",
-                mapOf("x-goog-api-key" to key),
-                body.toString(),
+            .put(
+                "generationConfig",
+                JSONObject().put("responseMimeType", "application/json").put("temperature", 0.2)
+                    // Skip slow "thinking": a voice assistant needs a quick answer.
+                    .put("thinkingConfig", JSONObject().put("thinkingBudget", 0)),
             )
-            when {
-                code == 400 || code == 401 || code == 403 -> Result.Failed("key")
-                code == 404 -> Result.Failed("model")
-                code == 429 -> Result.Failed("quota")
-                code >= 400 -> Result.Failed("server")
-                else -> parse(text)
+
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$safeModel:generateContent"
+        val headers = mapOf("x-goog-api-key" to key)
+        var last: Result = Result.Failed("network")
+        // Try up to 3 times: a quick hiccup or a busy server shouldn't be the end of it.
+        for (attempt in 1..3) {
+            var sendBody = body
+            try {
+                var (code, text) = Net.postJson(url, headers, sendBody.toString())
+                if (code == 400 && sendBody.has("generationConfig") &&
+                    sendBody.getJSONObject("generationConfig").has("thinkingConfig")
+                ) {
+                    // This model doesn't accept the "no thinking" setting: retry without it.
+                    sendBody = JSONObject(body.toString())
+                    sendBody.getJSONObject("generationConfig").remove("thinkingConfig")
+                    val r2 = Net.postJson(url, headers, sendBody.toString())
+                    code = r2.first; text = r2.second
+                }
+                val snippet = text.replace(Regex("\\s+"), " ").take(160)
+                last = when {
+                    code == 400 || code == 401 || code == 403 -> return Result.Failed("key", "HTTP $code $snippet")
+                    code == 404 -> return Result.Failed("model", "HTTP $code $snippet")
+                    code == 429 -> Result.Failed("quota", "HTTP $code $snippet")
+                    code >= 500 -> Result.Failed("server", "HTTP $code $snippet")
+                    code >= 400 -> return Result.Failed("server", "HTTP $code $snippet")
+                    else -> return parse(text)
+                }
+            } catch (e: Exception) {
+                last = Result.Failed("network", "${e.javaClass.simpleName}: ${e.message?.take(120)}")
             }
-        } catch (e: Exception) {
-            Result.Failed("network")
+            if (attempt < 3) Thread.sleep(if (last is Result.Failed && last.reason == "quota") 2500L else 1200L)
         }
+        return last
     }
 
     private fun parse(responseText: String): Result {
@@ -144,7 +165,8 @@ Answers must be at most 2 short sentences, plain text, with no markdown or lists
         "key" -> "My AI helper rejected the key. Check it in Setup."
         "model" -> "My AI helper couldn't find that model name. Check it in Setup."
         "quota" -> "My AI helper has hit its free limit for now. Try again in a minute."
-        "network" -> "I couldn't reach my AI helper. Check your internet."
+        "network" -> "I couldn't get an answer from my AI helper. Try again in a moment."
+        "server" -> "My AI helper's server is busy right now. Try again in a moment."
         else -> "My AI helper didn't give a usable answer."
     }
 }

@@ -102,7 +102,10 @@ class Executor(context: Context) {
         if (!store.aiEnabled) return null
         return when (val r = withContext(Dispatchers.IO) { AiBrain.ask(key, store.aiModel, said, store.honorific) }) {
             is AiBrain.Result.Answer -> Reply(r.text)
-            is AiBrain.Result.Failed -> Reply(AiBrain.explain(r.reason))
+            is AiBrain.Result.Failed -> {
+                HexLog.add("hex", "(debug) AI ${r.reason}: ${r.detail}")
+                Reply(AiBrain.explain(r.reason))
+            }
             is AiBrain.Result.Commands -> {
                 val ok = r.items.all { CommandParser.parse(it) !is Command.Unknown }
                 val reply = runAll(r.items)
@@ -137,7 +140,11 @@ class Executor(context: Context) {
         is Command.CloseApp -> Reply(closeApp(c.name))
         is Command.Call -> if (c.via == CallVia.WHATSAPP) messenger.whatsappCall(c.who, c.video) else Reply(call(c.who))
         is Command.YouTube -> youtube(c)
-        is Command.Volume -> Reply(volume(c))
+        is Command.Volume -> volume(c).let { out ->
+            // Anything after "[debug" is shown on screen but not spoken.
+            val i = out.indexOf(" [debug")
+            if (i < 0) Reply(out) else Reply(out, out.substring(0, i))
+        }
         is Command.Toggle -> Reply(toggle(c))
         is Command.Search -> search(c.query)
         is Command.WebSearch -> webSearch(c.query)
@@ -390,7 +397,34 @@ class Executor(context: Context) {
                     guard++
                 }
             }
+            var via = "app"
             if (!satisfied()) {
+                // Some phones only obey volume changes from the Accessibility service: try through it.
+                val svc = com.hexbot.app.phone.HexAccessibilityService.instance
+                val am2 = svc?.getSystemService(AudioManager::class.java)
+                if (am2 != null) {
+                    try {
+                        repeat(2) {
+                            when (c.action) {
+                                VolumeAction.SET -> am2.setStreamVolume(stream, target, ui)
+                                VolumeAction.MAX -> am2.setStreamVolume(stream, max, ui)
+                                VolumeAction.UP -> am2.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, ui)
+                                VolumeAction.DOWN -> am2.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, ui)
+                                VolumeAction.MUTE -> am2.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, ui)
+                                VolumeAction.UNMUTE -> am2.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, ui)
+                            }
+                            delay(500)
+                        }
+                        if (satisfied()) via = "accessibility"
+                    } catch (e: Exception) {
+                        via = "accessibility-failed"
+                    }
+                }
+            }
+            var diag = ""
+            if (!satisfied()) {
+                diag = " [debug: before=$before target=$target now=${am.getStreamVolume(stream)} max=$max mode=${am.mode} " +
+                    "fixed=${am.isVolumeFixed} appVisible=${AppState.visible} output=${am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString(",") { it.type.toString() }}]"
                 HexLog.add(
                     "hex",
                     "(debug) volume stream=${c.stream} before=$before target=$target now=${am.getStreamVolume(stream)} max=$max " +
@@ -404,7 +438,7 @@ class Executor(context: Context) {
                     if (am.isStreamMute(stream)) "$name muted." else "I asked Android to mute $name, but it's still at $now percent."
                 VolumeAction.SET -> {
                     val want = c.percent ?: 50
-                    if (Math.abs(now - want) > 12) "I asked for $want percent, but Android kept $name volume at $now percent."
+                    if (Math.abs(now - want) > 12) "I asked for $want percent, but Android kept $name volume at $now percent.$diag"
                     else "$name volume is now $now percent."
                 }
                 else -> "$name volume is now $now percent."
@@ -572,6 +606,23 @@ class Executor(context: Context) {
         )
     }
 
+    /** What [pkg] is playing right now: ("title artist album", isPlaying). Needs notification access; null if unknown. */
+    private fun nowPlaying(pkg: String): Pair<String, Boolean>? = try {
+        val msm = ctx.getSystemService(android.media.session.MediaSessionManager::class.java)
+        val cn = android.content.ComponentName(ctx, NotificationReader::class.java)
+        msm.getActiveSessions(cn).firstOrNull { it.packageName == pkg }?.let { sess ->
+            val m = sess.metadata
+            val text = listOfNotNull(
+                m?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE),
+                m?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST),
+                m?.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM),
+            ).joinToString(" ")
+            text to (sess.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     private fun spotifyInstalled() = try {
         ctx.packageManager.getPackageInfo(spotifyPkg, 0)
         true
@@ -602,6 +653,7 @@ class Executor(context: Context) {
         }
         if (q != null) {
             val playlist = c.kind == SpotifyKind.PLAYLIST
+            val before = nowPlaying(spotifyPkg)
             val i = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
                 .setPackage(spotifyPkg)
                 .putExtra(
@@ -611,17 +663,29 @@ class Executor(context: Context) {
                 .putExtra(android.app.SearchManager.QUERY, q)
             if (playlist) i.putExtra("android.intent.extra.playlist", q)
             startNewTask(i)
-            delay(3500)
-            mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
-            delay(1200)
-            if (am.isMusicActive) return Reply("Playing $q on Spotify.")
-            // Spotify only showed the search results: press play / the top result for you.
+
+            // Success means the NEW song is playing, not "some music is playing" (the old song may still be going).
+            val words = q.lowercase().split(Regex("\\s+")).filter { it.length > 1 }
+            fun started(): Boolean {
+                val now = nowPlaying(spotifyPkg) ?: return false
+                if (!now.second) return false
+                val text = now.first.lowercase()
+                val matches = words.isNotEmpty() && words.all { text.contains(it) }
+                return matches || now.first != before?.first
+            }
+            val canVerify = nowPlaying(spotifyPkg) != null
+            repeat(6) {
+                delay(700)
+                if (started()) return Reply("Playing $q on Spotify.")
+            }
+            // Spotify only showed the results: press the top result / Play for you (never the mini player at the bottom).
             val svc = com.hexbot.app.phone.HexAccessibilityService.instance
             if (svc != null) {
-                val seen = svc.autoPlay { am.isMusicActive }
-                if (am.isMusicActive) return Reply("Playing $q on Spotify.")
-                HexLog.add("hex", "(debug) Spotify screen: $seen")
-                return Reply("Spotify is showing $q but I couldn't press play. Tap it once." + overlayHint())
+                val seen = svc.autoPlay { started() }
+                if (started()) return Reply("Playing $q on Spotify.")
+                if (!canVerify && seen.isEmpty()) return Reply("I asked Spotify to play $q.")
+                HexLog.add("hex", "(debug) Spotify screen: $seen | before=${before?.first} now=${nowPlaying(spotifyPkg)?.first}")
+                return Reply("Spotify is showing $q but I couldn't start it. Tap it once." + overlayHint())
             }
             return Reply("Spotify is showing $q. Turn on Phone control in Setup so I can press play for you." + overlayHint())
         }
