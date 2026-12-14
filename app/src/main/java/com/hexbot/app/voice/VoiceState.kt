@@ -20,6 +20,9 @@ object VoiceState {
     /** While true, the microphone is released (during a phone call, so HexBot never gets in the way). */
     val paused = MutableStateFlow(false)
 
+    /** Briefly true while HexBot changes the volume: the microphone is let go for a moment (some phones lock volume while it's in use). */
+    @Volatile var micHold = false
+
     /** When you last spoke to HexBot or HexBot last answered. Used to decide whether to greet you with "Yes, sir". */
     @Volatile var lastInteractionAt = 0L
 }

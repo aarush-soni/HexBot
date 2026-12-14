@@ -263,6 +263,20 @@ class WakeWordService : Service() {
                     pauseForCall()
                     continue
                 }
+                if (VoiceState.micHold) {
+                    // Volume change in progress: let go of the microphone for a moment, then take it back.
+                    a.stop()
+                    VoiceState.level.value = 0f
+                    val began = System.currentTimeMillis()
+                    while (currentCoroutineContext().isActive && VoiceState.micHold && System.currentTimeMillis() - began < 8_000) delay(100)
+                    VoiceState.micHold = false
+                    a.startRecording()
+                    full.reset()
+                    wake.reset()
+                    fText = null
+                    gHit = null
+                    continue
+                }
                 val n = a.read(buf, 0, buf.size)
                 if (n <= 0) continue
 

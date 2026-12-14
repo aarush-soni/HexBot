@@ -353,6 +353,9 @@ class Executor(context: Context) {
         val ui = AudioManager.FLAG_SHOW_UI
         val target = Math.round(max * (c.percent ?: 50) / 100f)
         return try {
+            // Some phones refuse volume changes while the microphone is in use: let go of it for the moment.
+            com.hexbot.app.voice.VoiceState.micHold = true
+            delay(900)
             // After you speak, the phone's speech service can still be restoring its own volume for a moment,
             // which undoes our change. Wait a beat, then apply, check, and re-apply if Android didn't keep it.
             delay(600)
@@ -423,7 +426,7 @@ class Executor(context: Context) {
             }
             // Bluetooth earbuds/speakers (or the phone's own volume panel) can swallow app-made volume changes.
             // Try the same route the physical volume buttons use, then the playing app's media controller.
-            var trail = "set"
+            var trail = "mic-released>set"
             fun dirFor(cur: Int) = when (c.action) {
                 VolumeAction.SET -> if (cur < target) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
                 VolumeAction.UP, VolumeAction.MAX -> AudioManager.ADJUST_RAISE
@@ -468,6 +471,7 @@ class Executor(context: Context) {
                         "audioMode=${am.mode} fixed=${am.isVolumeFixed} ringer=${am.ringerMode} appVisible=${AppState.visible}",
                 )
             }
+            com.hexbot.app.voice.VoiceState.micHold = false
             // Report what Android actually did, not what we asked for.
             val now = if (max > 0) Math.round(100f * am.getStreamVolume(stream) / max) else 0
             when (c.action) {
@@ -481,6 +485,7 @@ class Executor(context: Context) {
                 else -> "$name volume is now $now percent."
             }
         } catch (e: SecurityException) {
+            com.hexbot.app.voice.VoiceState.micHold = false
             "Android won't let me change $name volume. It may need Do Not Disturb access for HexBot in system settings."
         }
     }
