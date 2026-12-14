@@ -421,9 +421,46 @@ class Executor(context: Context) {
                     }
                 }
             }
+            // Bluetooth earbuds/speakers (or the phone's own volume panel) can swallow app-made volume changes.
+            // Try the same route the physical volume buttons use, then the playing app's media controller.
+            var trail = "set"
+            fun dirFor(cur: Int) = when (c.action) {
+                VolumeAction.SET -> if (cur < target) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+                VolumeAction.UP, VolumeAction.MAX -> AudioManager.ADJUST_RAISE
+                else -> AudioManager.ADJUST_LOWER
+            }
+            suspend fun stepWith(step: (Int) -> Unit) {
+                if (c.action == VolumeAction.MUTE || c.action == VolumeAction.UNMUTE) {
+                    step(if (c.action == VolumeAction.MUTE) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE)
+                    delay(400)
+                    return
+                }
+                var guard = 0
+                while (!satisfied() && guard < max + 2) {
+                    val cur = am.getStreamVolume(stream)
+                    step(dirFor(cur))
+                    delay(300)
+                    if (am.getStreamVolume(stream) == cur) break
+                    guard++
+                }
+            }
+            if (!satisfied()) {
+                trail += ">keys"
+                try { stepWith { d -> am.adjustSuggestedStreamVolume(d, stream, ui) } } catch (e: Exception) { trail += "(err)" }
+                if (satisfied()) via = "keys"
+            }
+            if (!satisfied()) {
+                trail += ">controller"
+                try {
+                    val msm = ctx.getSystemService(android.media.session.MediaSessionManager::class.java)
+                    val ctl = msm.getActiveSessions(android.content.ComponentName(ctx, NotificationReader::class.java)).firstOrNull()
+                    if (ctl != null) stepWith { d -> ctl.adjustVolume(d, ui) } else trail += "(no session)"
+                } catch (e: Exception) { trail += "(err)" }
+                if (satisfied()) via = "controller"
+            }
             var diag = ""
             if (!satisfied()) {
-                diag = " [debug: before=$before target=$target now=${am.getStreamVolume(stream)} max=$max mode=${am.mode} " +
+                diag = " [debug: trail=$trail before=$before target=$target now=${am.getStreamVolume(stream)} max=$max mode=${am.mode} " +
                     "fixed=${am.isVolumeFixed} appVisible=${AppState.visible} output=${am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString(",") { it.type.toString() }}]"
                 HexLog.add(
                     "hex",
