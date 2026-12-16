@@ -38,6 +38,7 @@
 | `Hex, pause` / `resume` / `next song` / `previous song` | Controls any music app |
 | *(anything HexBot doesn't understand)* | With an AI key (see below), HexBot's AI side works out what you meant, or just chats with a personality. What it works out is **learned**, so the same kind of sentence next time needs no AI |
 | `Hex, who made you` / `what version are you` | HexBot tells you it was made by Aarush, and its version |
+| `Hex, I'm busy` / `I'm free` | **Busy mode (experimental):** HexBot picks up calls on speaker, says it is an AI assistant answering for you, takes a message and hangs up. Needs the AI helper |
 | *(a call comes in)* | HexBot says “Incoming call from Mom. Should I pick it up?” — say **yes** to answer, **no** to reject |
 | `Hex, close Instagram` | Force-stops the app through **Phone control** |
 | `Hex, remember that mom means Priya Sharma` | Learns nicknames for apps and contacts |
@@ -129,6 +130,7 @@ Say `send a message to Mom` and it will ask what to say.
   Emails, long numbers and passwords are removed from your words before sending, and the AI is told nothing about your contacts, messages or location. Phrases it teaches HexBot are saved on the phone (Setup → *Forget learned phrases* clears them).
   Leave the key empty and nothing is ever sent. The AI only suggests plain commands, which HexBot still runs through its normal checks
   (for example, it still asks before sending a message).
+* **Busy mode:** what a caller says is sent to Gemini with your own key so HexBot can reply. HexBot always tells the caller it is an AI assistant, records no audio, and keeps only a one-line summary on your phone. Check the rules about call recording and AI disclosure where you live.
 * If a feature ever needs a key that can't be per-user, it goes on a small server that holds the key. It is **never** put inside the app, because anything inside an APK can be extracted.
 * `.gitignore` already blocks `*.jks`, `*.keystore`, `.env`, `local.properties` and similar files. Don't remove those lines.
 

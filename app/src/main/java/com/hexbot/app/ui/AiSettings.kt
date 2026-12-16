@@ -100,3 +100,51 @@ fun AiSettingsPanel() {
         if (learned > 0) ActionPill("Forget learned phrases") { store.clearLearned(); learned = 0 }
     }
 }
+
+/** Busy mode: HexBot answers calls for you (experimental). Needs the AI helper. */
+@Composable
+fun BusyModePanel() {
+    val ctx = LocalContext.current
+    val store = remember { Store(ctx) }
+    var on by remember { mutableStateOf(store.busyMode) }
+    var name by remember { mutableStateOf(store.busyName) }
+    var log by remember { mutableStateOf(store.busyLog()) }
+
+    Panel {
+        Text("Busy mode (experimental)", color = HexText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            "When on, HexBot picks up incoming calls, puts them on speaker, says it is an AI assistant answering for you, " +
+                "takes a message and hangs up. You can also say “I'm busy” and “I'm free”.",
+            color = HexMuted,
+            fontSize = 13.sp,
+        )
+        Text(
+            "Needs: the AI helper above, Notification access and “Answer phone calls”. Android gives apps no direct way into a call's audio, " +
+                "so HexBot talks through the speaker and listens through the microphone: it may not hear every caller on every phone. " +
+                "What the caller says is sent to Google's Gemini through your own key. Nothing is recorded; only a one-line summary stays on this phone. " +
+                "Some places have rules about telling callers they are talking to an AI: HexBot always says it is one.",
+            color = HexMuted,
+            fontSize = 12.sp,
+        )
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text("Your name, as HexBot should say it") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChoiceCard("On", "", on, true, Modifier.weight(1f)) {
+                if (store.aiKey != null) { on = true; store.busyMode = true; store.busyName = name }
+            }
+            ChoiceCard("Off", "", !on, true, Modifier.weight(1f)) { on = false; store.busyMode = false }
+        }
+        ActionPill("Save name") { store.busyName = name }
+        if (store.aiKey == null) Text("Add your Gemini key in the AI helper first.", color = HexMuted, fontSize = 12.sp)
+        if (log.isNotEmpty()) {
+            Text("Recent calls handled", color = HexText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            log.reversed().forEach { Text(it, color = HexMuted, fontSize = 12.sp) }
+            ActionPill("Clear list") { store.clearBusyLog(); log = emptyList() }
+        }
+    }
+}

@@ -158,6 +158,7 @@ class Executor(context: Context) {
         is Command.About -> about(c.topic)
         is Command.Spotify -> spotify(c)
         is Command.Media -> media(c.action)
+        is Command.BusyMode -> busyMode(c.on)
         is Command.SendMessage -> messenger.prepare(c)
         is Command.Confirm -> Reply(if (c.yes) "Yes to what? I'm not waiting on anything." else "Okay.")
         Command.ReadNotifications -> Reply(readNotifications())
@@ -629,6 +630,25 @@ class Executor(context: Context) {
         val am = ctx.getSystemService(AudioManager::class.java)
         am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
         am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+    }
+
+    private fun busyMode(on: Boolean): Reply {
+        if (!on) {
+            store.busyMode = false
+            return Reply("Busy mode off. Calls ring normally again.")
+        }
+        if (store.aiKey == null || !store.aiEnabled) {
+            return Reply("Busy mode needs the AI helper. Add your Gemini key in Setup first.")
+        }
+        store.busyMode = true
+        val missing = buildList {
+            if (!NotificationReader.isEnabled(ctx)) add("Notification access")
+            if (!com.hexbot.app.phone.CallAssistant.hasPermission(ctx)) add("Answer phone calls")
+        }
+        return Reply(
+            "Busy mode on. I'll answer calls on speaker, say I'm an AI assistant, take a message and hang up. Say I'm free to stop." +
+                if (missing.isEmpty()) "" else " Still needed in Setup: ${missing.joinToString(" and ")}."
+        )
     }
 
     private fun media(a: MediaAction): Reply {

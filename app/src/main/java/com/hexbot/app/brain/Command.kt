@@ -31,6 +31,7 @@ sealed interface Command {
     /** query == null means "just play something": resume the last music, else Liked Songs. */
     data class Spotify(val query: String?, val kind: SpotifyKind = SpotifyKind.ANY) : Command
     data class Media(val action: MediaAction) : Command
+    data class BusyMode(val on: Boolean) : Command
     /** text == null means "I know who to message, but not what to say yet". */
     data class SendMessage(val app: MessageApp, val to: String, val text: String?) : Command
     data class Confirm(val yes: Boolean) : Command

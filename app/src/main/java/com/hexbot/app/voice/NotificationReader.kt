@@ -44,6 +44,9 @@ class NotificationReader : NotificationListenerService() {
         @Volatile private var instance: NotificationReader? = null
 
         /** A currently showing notification by its key (used to answer or reject a call). */
+        fun isEnabled(ctx: android.content.Context): Boolean =
+            androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
+
         fun find(key: String): android.service.notification.StatusBarNotification? = try {
             instance?.activeNotifications?.firstOrNull { it.key == key }
         } catch (e: Exception) {
