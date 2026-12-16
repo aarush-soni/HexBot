@@ -68,49 +68,82 @@ class HexAccessibilityService : AccessibilityService() {
     fun armPlay(pkg: String) = armTap(pkg, emptyList(), listOf("play"), emptySet())
 
     /**
-     * Spotify showed a result page instead of playing: press Play, or the top result, a few times
-     * until [isPlaying] says music started. Returns a short description of the screen if it failed.
+     * On Spotify's search results: tap the result whose name looks most like [query] (so a mis-heard "uulgaar"
+     * still finds "Yalgaar"), then press Play if it opened a page instead of starting a song.
+     * [isPlaying] says when the new music has started. [verifiable] is false when we can't tell, so we stop after one pass.
+     * Returns "" on success, otherwise a short description of the screen.
      */
-    suspend fun autoPlay(isPlaying: () -> Boolean): String {
+    suspend fun playBestMatch(query: String, verifiable: Boolean, isPlaying: () -> Boolean): String {
+        val skip = Regex(
+            "^(top result|songs?|playlists?|albums?|artists?|all|podcasts?( & shows)?|profiles?|genres?( & moods)?|search|your library|home|premium|play|shuffle play|cancel|clear|\\d+:\\d+.*)$",
+            RegexOption.IGNORE_CASE,
+        )
         val play = Regex("^(play|shuffle play)$", RegexOption.IGNORE_CASE)
-        val header = Regex("^(top result|songs?|playlists?)$", RegexOption.IGNORE_CASE)
-        val metrics = resources.displayMetrics
-        val limit = (metrics.heightPixels * 0.78f).toInt()   // below this is Spotify's mini player: never touch it
+        val h = resources.displayMetrics.heightPixels
         val r = android.graphics.Rect()
-        fun usable(n: AccessibilityNodeInfo): Boolean {
+        fun inArea(n: AccessibilityNodeInfo): Boolean {
             n.getBoundsInScreen(r)
             val id = n.viewIdResourceName.orEmpty().lowercase()
-            return r.top in 0 until limit && !id.contains("mini") && !id.contains("now_playing") && !id.contains("player_controls")
+            return r.top > h * 0.14f && r.top < h * 0.78f && !id.contains("mini") && !id.contains("now_playing")
         }
-        repeat(5) {
-            if (isPlaying()) return ""
-            var target: AccessibilityNodeInfo? = null
-            // 1) the first result row under "Top result" / "Songs"
+        fun clickableChain(n: AccessibilityNodeInfo): Boolean {
+            var c: AccessibilityNodeInfo? = n
+            var up = 0
+            while (c != null && up < 5) {
+                if (c.isClickable) return true
+                c = c.parent
+                up++
+            }
+            return false
+        }
+        fun rows(): List<Pair<String, AccessibilityNodeInfo>> {
+            val out = ArrayList<Pair<String, AccessibilityNodeInfo>>()
             for (root in roots()) {
-                var seenHeader = false
                 collect(root) { n ->
                     val label = n.text?.toString().orEmpty().trim()
-                    if (target == null) {
-                        if (seenHeader && label.isNotEmpty() && !header.matches(label) && usable(n) &&
-                            (n.isClickable || n.parent?.isClickable == true)
-                        ) target = n
-                        if (header.matches(label)) seenHeader = true
-                    }
+                    if (label.isNotEmpty() && !n.isEditable && !skip.matches(label) && inArea(n) && clickableChain(n)) out.add(label to n)
                 }
             }
-            // 2) on an album / artist / playlist page: the big Play button (not the mini player)
-            if (target == null) {
-                for (root in roots()) {
-                    collect(root) { n ->
-                        val label = (n.contentDescription?.toString() ?: n.text?.toString()).orEmpty().trim()
-                        if (target == null && label.isNotEmpty() && play.matches(label) && usable(n)) target = n
-                    }
-                }
-            }
-            target?.let { click(it) }
-            delay(1800)
+            return out
         }
-        return if (isPlaying()) "" else describeScreen()
+        fun playButton(): AccessibilityNodeInfo? {
+            for (root in roots()) {
+                var hit: AccessibilityNodeInfo? = null
+                collect(root) { n ->
+                    val label = (n.contentDescription?.toString() ?: n.text?.toString()).orEmpty().trim()
+                    if (hit == null && label.isNotEmpty() && play.matches(label) && inArea(n)) hit = n
+                }
+                if (hit != null) return hit
+            }
+            return null
+        }
+
+        // Wait (briefly) for the results to appear instead of a fixed pause.
+        var waited = 0
+        var list = rows()
+        while (list.isEmpty() && waited < 5000) {
+            delay(300)
+            waited += 300
+            list = rows()
+        }
+        var pickedRow = false
+        repeat(if (verifiable) 5 else 2) { attempt ->
+            if (isPlaying()) return ""
+            if (!pickedRow) {
+                val cur = if (attempt == 0) list else rows()
+                val idx = com.hexbot.app.brain.Fuzzy.best(query, cur.map { it.first })
+                val target = if (idx >= 0) cur[idx].second else cur.firstOrNull()?.second
+                if (target != null) {
+                    click(target)
+                    pickedRow = true
+                }
+            } else {
+                playButton()?.let { click(it) }
+            }
+            delay(1500)
+        }
+        if (isPlaying()) return ""
+        return if (verifiable) describeScreen() else ""
     }
 
     /**
@@ -432,7 +465,7 @@ class HexAccessibilityService : AccessibilityService() {
     /** Presses "Answer" (or "Decline") wherever it is on screen: the call pop-up, the notification, the call screen. */
     fun tapCallButton(answer: Boolean): Boolean {
         val re = if (answer) Regex("^(answer|accept|pick up)\\b", RegexOption.IGNORE_CASE)
-        else Regex("^(decline|reject|dismiss|end call|end|hang up)\\b", RegexOption.IGNORE_CASE)
+        else Regex("^(decline|reject|dismiss)\\b", RegexOption.IGNORE_CASE)
         for (root in roots()) {
             var hit: AccessibilityNodeInfo? = null
             collect(root) { n ->

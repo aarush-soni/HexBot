@@ -37,16 +37,13 @@ class NotificationReader : NotificationListenerService() {
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-        return listOf(app, title, text).filter { it.isNotBlank() }.joinToString(": ")
+        return com.hexbot.app.brain.NotificationSpeech.describe(app, title, text, sbn.notification.category)
     }
 
     companion object {
         @Volatile private var instance: NotificationReader? = null
 
         /** A currently showing notification by its key (used to answer or reject a call). */
-        fun isEnabled(ctx: android.content.Context): Boolean =
-            androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
-
         fun find(key: String): android.service.notification.StatusBarNotification? = try {
             instance?.activeNotifications?.firstOrNull { it.key == key }
         } catch (e: Exception) {

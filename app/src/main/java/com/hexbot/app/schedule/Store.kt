@@ -127,33 +127,6 @@ class Store(context: Context) {
             prefs.edit().putBoolean("ai_enabled", value).apply()
         }
 
-    // ---- busy mode: HexBot answers calls for you ----
-
-    var busyMode: Boolean
-        get() = prefs.getBoolean("busy_mode", false)
-        set(value) {
-            prefs.edit().putBoolean("busy_mode", value).apply()
-        }
-
-    /** The name HexBot uses for you when it talks to callers. */
-    var busyName: String
-        get() = prefs.getString("busy_name", "") ?: ""
-        set(value) {
-            prefs.edit().putString("busy_name", value.filter { it.isLetter() || it == ' ' }.trim().take(30)).apply()
-        }
-
-    fun busyLog(): List<String> = (prefs.getString("busy_log", "") ?: "").lines().filter { it.isNotBlank() }
-
-    @Synchronized
-    fun addBusyLog(line: String) {
-        val all = (busyLog() + line.replace('\n', ' ')).takeLast(15)
-        prefs.edit().putString("busy_log", all.joinToString("\n")).apply()
-    }
-
-    fun clearBusyLog() {
-        prefs.edit().remove("busy_log").apply()
-    }
-
     // ---- phrases HexBot learned from the AI helper (stay on this phone) ----
 
     fun learnedRules(): List<com.hexbot.app.brain.LearnedPhrases.Rule> =

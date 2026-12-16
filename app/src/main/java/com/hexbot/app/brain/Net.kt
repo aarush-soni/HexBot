@@ -31,8 +31,8 @@ object Net {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 15_000
-            readTimeout = 45_000
+            connectTimeout = 8_000
+            readTimeout = 20_000
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("User-Agent", API_UA)
             headers.forEach { (k, v) -> setRequestProperty(k, v) }

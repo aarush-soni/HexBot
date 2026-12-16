@@ -58,13 +58,9 @@ object CallAssistant {
         val n = sbn.notification
         val answer = answerAction(n) ?: return
         if (n.category != Notification.CATEGORY_CALL && declineAction(n) == null) return
-        val store = Store(ctx)
-        val busy = store.busyMode && store.aiKey != null && store.aiEnabled
-        if (!busy) {
-            if (!store.callAssist) return
-            // If HexBot isn't listening it couldn't hear your answer, so stay out of the way.
-            if (!VoiceState.listening.value) return
-        }
+        if (!Store(ctx).callAssist) return
+        // If HexBot isn't listening it couldn't hear your answer, so stay out of the way.
+        if (!VoiceState.listening.value) return
 
         val now = System.currentTimeMillis()
         if (sbn.key == lastKey && now - lastAt < 60_000L) return
@@ -78,10 +74,6 @@ object CallAssistant {
             ?: title.ifBlank { "an unknown caller" }
         val kind = if (isDialer(ctx, sbn.packageName)) "call" else "${appLabel(ctx, sbn.packageName)} call"
 
-        if (busy) {
-            BusyCall.start(ctx, sbn, name)
-            return
-        }
         Conversation.set(Conversation.IncomingCall(sbn.key, sbn.packageName, now + 25_000L))
         val line = "Incoming $kind from $name. Should I pick it up?"
         HexLog.add("hex", line)
@@ -90,28 +82,6 @@ object CallAssistant {
         VoiceState.followUp = true
         VoiceState.followUpAt = now
         if (answer.actionIntent == null) HexLog.add("hex", "(debug) this call notification has no answer button")
-    }
-
-    fun isConnected(ctx: Context) = connected(ctx)
-
-    /** Ends a call that is in progress (used by Busy mode when the conversation is over). */
-    suspend fun hangUp(ctx: Context, key: String, pkg: String) {
-        val tm = ctx.getSystemService(TelecomManager::class.java)
-        if (isDialer(ctx, pkg) && hasPermission(ctx)) {
-            try {
-                tm?.endCall()
-            } catch (e: Exception) {
-                // try the next way
-            }
-            if (waitFor(2500) { !connected(ctx) }) return
-        }
-        try {
-            NotificationReader.find(key)?.notification?.let { declineAction(it)?.actionIntent?.send() }
-        } catch (e: PendingIntent.CanceledException) {
-            // try the next way
-        }
-        if (waitFor(2500) { !connected(ctx) }) return
-        HexAccessibilityService.instance?.tapCallButton(false)
     }
 
     private fun connected(ctx: Context): Boolean {

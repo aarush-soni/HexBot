@@ -88,6 +88,9 @@ object CommandRecognizer {
                         .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
                         .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                         .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                        // Stop listening sooner after you finish speaking (the default waits a long time).
+                        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+                        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
                         .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
                     recognizer.startListening(intent)
                 }

@@ -22,7 +22,7 @@
 | `Hex, call Mom` | Looks in contacts, then calls |
 | `Hex, volume up / down / mute / set volume to 50` | Volume control |
 | `Hex, turn on the flashlight` | Flashlight |
-| `Hex, read my notifications` | Reads the latest ones aloud |
+| `Hex, read my notifications` | Short sentences, like “You got a message from Riya on Instagram saying hi” |
 | `Hex, who is Abdul Kalam` | Short summary from Wikipedia |
 | `Hex, search the web for best laptops` / `what's the news` | Searches DuckDuckGo, reads the top page, tells you the gist |
 | `Hex, summarize bbc.com` | Reads that page and summarizes it |
@@ -32,13 +32,12 @@
 | `Hex, turn off Wi-Fi` / `Bluetooth` / `mobile data` / `airplane mode` | Flips it through **Phone control** (it asks Android for the real state first) |
 | `Hex, call Mom on WhatsApp` / `video call Mom on WhatsApp` | WhatsApp voice or video call |
 | `Hex, play Arijit Singh songs on YouTube` / `search YouTube for lofi beats` | Plays the top video, or shows the results |
-| `Hex, play Kesariya on Spotify` / `play my gym playlist on Spotify` | Plays it right away (needs Phone control to press play if Spotify only shows results) |
+| `Hex, play Kesariya on Spotify` / `play my gym playlist on Spotify` | Searches Spotify with no filter, picks the closest-spelled result (even if it mis-heard) and plays it. Needs Phone control to press the result |
 | `Hex, search for Kesariya on Spotify` | Only searches; doesn't play |
 | `Hex, play my liked songs` / `play some music` | Liked Songs, or whatever Spotify was playing last |
 | `Hex, pause` / `resume` / `next song` / `previous song` | Controls any music app |
 | *(anything HexBot doesn't understand)* | With an AI key (see below), HexBot's AI side works out what you meant, or just chats with a personality. What it works out is **learned**, so the same kind of sentence next time needs no AI |
 | `Hex, who made you` / `what version are you` | HexBot tells you it was made by Aarush, and its version |
-| `Hex, I'm busy` / `I'm free` | **Busy mode (experimental):** HexBot picks up calls on speaker, says it is an AI assistant answering for you, takes a message and hangs up. Needs the AI helper |
 | *(a call comes in)* | HexBot says “Incoming call from Mom. Should I pick it up?” — say **yes** to answer, **no** to reject |
 | `Hex, close Instagram` | Force-stops the app through **Phone control** |
 | `Hex, remember that mom means Priya Sharma` | Learns nicknames for apps and contacts |
@@ -130,7 +129,6 @@ Say `send a message to Mom` and it will ask what to say.
   Emails, long numbers and passwords are removed from your words before sending, and the AI is told nothing about your contacts, messages or location. Phrases it teaches HexBot are saved on the phone (Setup → *Forget learned phrases* clears them).
   Leave the key empty and nothing is ever sent. The AI only suggests plain commands, which HexBot still runs through its normal checks
   (for example, it still asks before sending a message).
-* **Busy mode:** what a caller says is sent to Gemini with your own key so HexBot can reply. HexBot always tells the caller it is an AI assistant, records no audio, and keeps only a one-line summary on your phone. Check the rules about call recording and AI disclosure where you live.
 * If a feature ever needs a key that can't be per-user, it goes on a small server that holds the key. It is **never** put inside the app, because anything inside an APK can be extracted.
 * `.gitignore` already blocks `*.jks`, `*.keystore`, `.env`, `local.properties` and similar files. Don't remove those lines.
 

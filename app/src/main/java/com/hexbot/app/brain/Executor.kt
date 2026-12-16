@@ -158,7 +158,6 @@ class Executor(context: Context) {
         is Command.About -> about(c.topic)
         is Command.Spotify -> spotify(c)
         is Command.Media -> media(c.action)
-        is Command.BusyMode -> busyMode(c.on)
         is Command.SendMessage -> messenger.prepare(c)
         is Command.Confirm -> Reply(if (c.yes) "Yes to what? I'm not waiting on anything." else "Okay.")
         Command.ReadNotifications -> Reply(readNotifications())
@@ -265,20 +264,29 @@ class Executor(context: Context) {
 
     private fun squash(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 
-    private fun launchableApps(): List<Pair<String, String>> {
+    /** The app list is slow to build (every app's name is loaded), so keep it for a while instead of rebuilding per command. */
+    private fun launchableApps(force: Boolean = false): List<Pair<String, String>> {
+        val cached = appCache
+        val now = System.currentTimeMillis()
+        if (!force && cached != null && now - appCacheAt < 10 * 60_000L) return cached
         val pm = ctx.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return pm.queryIntentActivities(intent, 0)
+        val fresh = pm.queryIntentActivities(intent, 0)
             .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+        appCache = fresh
+        appCacheAt = now
+        return fresh
     }
 
     private fun findApp(query: String): Pair<String, String>? {
         val q = squash(query.removeSuffix(" app"))
         if (q.isEmpty()) return null
-        val apps = launchableApps()
-        return apps.firstOrNull { squash(it.first) == q }
-            ?: apps.firstOrNull { squash(it.first).contains(q) }
-            ?: apps.firstOrNull { squash(it.first).length >= 3 && q.contains(squash(it.first)) }
+        fun look(apps: List<Pair<String, String>>) =
+            apps.firstOrNull { squash(it.first) == q }
+                ?: apps.firstOrNull { squash(it.first).contains(q) }
+                ?: apps.firstOrNull { squash(it.first).length >= 3 && q.contains(squash(it.first)) }
+        // Not in the saved list? An app may have just been installed: look once more with a fresh list.
+        return look(launchableApps()) ?: look(launchableApps(force = true))
     }
 
     private fun startNewTask(intent: Intent) {
@@ -354,12 +362,9 @@ class Executor(context: Context) {
         val ui = AudioManager.FLAG_SHOW_UI
         val target = Math.round(max * (c.percent ?: 50) / 100f)
         return try {
-            // Some phones refuse volume changes while the microphone is in use: let go of it for the moment.
-            com.hexbot.app.voice.VoiceState.micHold = true
-            delay(900)
             // After you speak, the phone's speech service can still be restoring its own volume for a moment,
             // which undoes our change. Wait a beat, then apply, check, and re-apply if Android didn't keep it.
-            delay(600)
+            delay(300)
             val before = am.getStreamVolume(stream)
             fun apply() {
                 when (c.action) {
@@ -427,7 +432,7 @@ class Executor(context: Context) {
             }
             // Bluetooth earbuds/speakers (or the phone's own volume panel) can swallow app-made volume changes.
             // Try the same route the physical volume buttons use, then the playing app's media controller.
-            var trail = "mic-released>set"
+            var trail = "set"
             fun dirFor(cur: Int) = when (c.action) {
                 VolumeAction.SET -> if (cur < target) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
                 VolumeAction.UP, VolumeAction.MAX -> AudioManager.ADJUST_RAISE
@@ -472,7 +477,6 @@ class Executor(context: Context) {
                         "audioMode=${am.mode} fixed=${am.isVolumeFixed} ringer=${am.ringerMode} appVisible=${AppState.visible}",
                 )
             }
-            com.hexbot.app.voice.VoiceState.micHold = false
             // Report what Android actually did, not what we asked for.
             val now = if (max > 0) Math.round(100f * am.getStreamVolume(stream) / max) else 0
             when (c.action) {
@@ -486,7 +490,6 @@ class Executor(context: Context) {
                 else -> "$name volume is now $now percent."
             }
         } catch (e: SecurityException) {
-            com.hexbot.app.voice.VoiceState.micHold = false
             "Android won't let me change $name volume. It may need Do Not Disturb access for HexBot in system settings."
         }
     }
@@ -517,7 +520,7 @@ class Executor(context: Context) {
         }
         if (list.isEmpty()) return "You have no new notifications."
         val n = list.size
-        return "You have $n recent notification${if (n == 1) "" else "s"}. " + list.joinToString(". ")
+        return (if (n == 1) "You have one new notification. " else "You have $n new notifications. ") + list.joinToString(" ")
     }
 
     // ------------------------------------------------------------------ internet (no API keys)
@@ -632,25 +635,6 @@ class Executor(context: Context) {
         am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
     }
 
-    private fun busyMode(on: Boolean): Reply {
-        if (!on) {
-            store.busyMode = false
-            return Reply("Busy mode off. Calls ring normally again.")
-        }
-        if (store.aiKey == null || !store.aiEnabled) {
-            return Reply("Busy mode needs the AI helper. Add your Gemini key in Setup first.")
-        }
-        store.busyMode = true
-        val missing = buildList {
-            if (!NotificationReader.isEnabled(ctx)) add("Notification access")
-            if (!com.hexbot.app.phone.CallAssistant.hasPermission(ctx)) add("Answer phone calls")
-        }
-        return Reply(
-            "Busy mode on. I'll answer calls on speaker, say I'm an AI assistant, take a message and hang up. Say I'm free to stop." +
-                if (missing.isEmpty()) "" else " Still needed in Setup: ${missing.joinToString(" and ")}."
-        )
-    }
-
     private fun media(a: MediaAction): Reply {
         when (a) {
             MediaAction.PLAY -> mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
@@ -714,42 +698,22 @@ class Executor(context: Context) {
             return Reply("Searching Spotify for $q.")
         }
         if (q != null) {
-            val playlist = c.kind == SpotifyKind.PLAYLIST
             val before = nowPlaying(spotifyPkg)
-            val i = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
-                .setPackage(spotifyPkg)
-                .putExtra(
-                    android.provider.MediaStore.EXTRA_MEDIA_FOCUS,
-                    if (playlist) android.provider.MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE else "vnd.android.cursor.item/*",
-                )
-                .putExtra(android.app.SearchManager.QUERY, q)
-            if (playlist) i.putExtra("android.intent.extra.playlist", q)
-            startNewTask(i)
+            val canVerify = before != null || nowPlaying(spotifyPkg) != null
+            // Plain search (no album/artist filter), then pick the closest-named result and play it.
+            startNewTask(Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + Uri.encode(q))).setPackage(spotifyPkg))
+            val svc = com.hexbot.app.phone.HexAccessibilityService.instance
+                ?: return Reply("Spotify is showing results for $q. Turn on Phone control in Setup so I can play it for you." + overlayHint())
 
-            // Success means the NEW song is playing, not "some music is playing" (the old song may still be going).
-            val words = q.lowercase().split(Regex("\\s+")).filter { it.length > 1 }
             fun started(): Boolean {
                 val now = nowPlaying(spotifyPkg) ?: return false
-                if (!now.second) return false
-                val text = now.first.lowercase()
-                val matches = words.isNotEmpty() && words.all { text.contains(it) }
-                return matches || now.first != before?.first
+                return now.second && now.first != before?.first
             }
-            val canVerify = nowPlaying(spotifyPkg) != null
-            repeat(6) {
-                delay(700)
-                if (started()) return Reply("Playing $q on Spotify.")
-            }
-            // Spotify only showed the results: press the top result / Play for you (never the mini player at the bottom).
-            val svc = com.hexbot.app.phone.HexAccessibilityService.instance
-            if (svc != null) {
-                val seen = svc.autoPlay { started() }
-                if (started()) return Reply("Playing $q on Spotify.")
-                if (!canVerify && seen.isEmpty()) return Reply("I asked Spotify to play $q.")
-                HexLog.add("hex", "(debug) Spotify screen: $seen | before=${before?.first} now=${nowPlaying(spotifyPkg)?.first}")
-                return Reply("Spotify is showing $q but I couldn't start it. Tap it once." + overlayHint())
-            }
-            return Reply("Spotify is showing $q. Turn on Phone control in Setup so I can press play for you." + overlayHint())
+            val seen = svc.playBestMatch(q, canVerify) { started() }
+            if (!canVerify) return Reply("Asked Spotify to play $q.")
+            if (started()) return Reply("Playing $q on Spotify.")
+            HexLog.add("hex", "(debug) Spotify screen: $seen | before=${before?.first} now=${nowPlaying(spotifyPkg)?.first}")
+            return Reply("Spotify is showing $q but I couldn't start it. Tap it once." + overlayHint())
         }
 
         // No song named: carry on with whatever was playing last, else Liked Songs.
@@ -829,6 +793,9 @@ class Executor(context: Context) {
     }
 
     companion object {
+        @Volatile private var appCache: List<Pair<String, String>>? = null
+        @Volatile private var appCacheAt = 0L
+
         const val HELP = "I can set alarms and reminders, run a study timetable, tell the time and date, " +
             "open and close apps, call contacts, send WhatsApp, SMS and email, switch Wi-Fi, Bluetooth, mobile data and airplane mode, " +
             "change the volume, use the flashlight, read your notifications, tell you the weather, tell you where you are, " +

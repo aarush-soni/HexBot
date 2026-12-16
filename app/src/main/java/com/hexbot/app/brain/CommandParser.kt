@@ -70,8 +70,6 @@ object CommandParser {
     private val MEDIA_NEXT = re("^(?:next|skip|next (?:song|track)|skip (?:this )?(?:song|track))$")
     private val MEDIA_PREV = re("^(?:previous|previous (?:song|track)|go back(?: a song)?|last song)$")
     private val MEDIA_PLAY = re("^(?:resume|resume (?:the )?(?:music|song|playback)|continue (?:the )?music|unpause)$")
-    private val BUSY_ON = re("^(?:please )?(?:(?:i ?m|i'm|i am) busy(?: now| right now)?|(?:turn on|start|enable|switch on) busy mode|busy mode(?: on)?|(?:answer|take|handle|pick up) my calls)$")
-    private val BUSY_OFF = re("^(?:please )?(?:(?:i ?m|i'm|i am) (?:free|back|available)(?: now)?|(?:turn off|stop|disable|switch off|end) busy mode|busy mode off|stop (?:answering|taking|handling) my calls)$")
     private val SPOTIFY_ANY = re("^(?:please )?(?:play spotify|resume spotify|spotify|play (?:some |my )?(?:music|songs?)|play something|play a song)$")
     private val SPOTIFY_ON = re("^(?:please )?(?:play|put on|start playing)\\s+(.+?)\\s+(?:on|in|using|with|from)\\s+spotify$")
     private val SPOTIFY_SEARCH = re("^(?:please )?(?:search|find|look up|look for)(?: for)?\\s+(.+?)\\s+(?:on|in|using|with) spotify$")
@@ -164,7 +162,6 @@ object CommandParser {
         if (DATE_WORD.containsMatchIn(t) && DATE_ASK.containsMatchIn(t)) return Command.TellDate
 
         urlCommand(raw, t)?.let { return it }
-        busy(t)?.let { return it }
         media(t)?.let { return it }
         youtube(t.replace("you tube", "youtube"))?.let { return it }
         spotify(t)?.let { return it }
@@ -382,12 +379,6 @@ object CommandParser {
         MEDIA_NEXT.matches(t) -> Command.Media(MediaAction.NEXT)
         MEDIA_PREV.matches(t) -> Command.Media(MediaAction.PREVIOUS)
         MEDIA_PLAY.matches(t) -> Command.Media(MediaAction.PLAY)
-        else -> null
-    }
-
-    private fun busy(t: String): Command? = when {
-        BUSY_OFF.matches(t) -> Command.BusyMode(false)
-        BUSY_ON.matches(t) -> Command.BusyMode(true)
         else -> null
     }
 

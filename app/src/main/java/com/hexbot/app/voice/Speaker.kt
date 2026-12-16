@@ -21,7 +21,6 @@ object Speaker {
     @Volatile private var speakingSince = 0L
     @Volatile private var quietUntil = 0L
     @Volatile private var startedCount = 0
-    @Volatile private var callMode = false
     private val pending = ArrayList<String>()
 
     /**
@@ -46,7 +45,12 @@ object Speaker {
                 if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
                     t.setLanguage(Locale.ENGLISH)
                 }
-                t.setAudioAttributes(attrs())
+                t.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
                 t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         speaking = true
@@ -56,18 +60,18 @@ object Speaker {
 
                     override fun onDone(utteranceId: String?) {
                         speaking = false
-                        quietUntil = System.currentTimeMillis() + 800
+                        quietUntil = System.currentTimeMillis() + 450
                     }
 
                     override fun onStop(utteranceId: String?, interrupted: Boolean) {
                         speaking = false
-                        quietUntil = System.currentTimeMillis() + 800
+                        quietUntil = System.currentTimeMillis() + 450
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
                         speaking = false
-                        quietUntil = System.currentTimeMillis() + 800
+                        quietUntil = System.currentTimeMillis() + 450
                     }
                 })
                 val store = Store(app)
@@ -79,21 +83,6 @@ object Speaker {
                     pending.clear()
                 }
             }
-        }
-    }
-
-    private fun attrs() = AudioAttributes.Builder()
-        .setUsage(if (callMode) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT)
-        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-        .build()
-
-    /** While HexBot talks to a caller for you, its voice goes out like a call's audio instead of like media. */
-    fun setCallMode(on: Boolean) {
-        callMode = on
-        try {
-            tts?.setAudioAttributes(attrs())
-        } catch (e: Exception) {
-            // not ready yet: it will be applied when the engine starts
         }
     }
 
