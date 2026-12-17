@@ -130,7 +130,7 @@ fun SetupScreen(
         item { SectionLabel("About") }
         item {
             Panel {
-                Text("HexBot 0.10.0", color = HexText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("HexBot 0.10.1", color = HexText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     "Speech is recognized on your phone and the audio is thrown away. Only sentences that start with “Hey Hex” are acted on. " +
                         "Your reminders and nicknames stay on this device. Things that go online only when you ask: searches and page summaries (Wikipedia, DuckDuckGo and the page itself), weather (Open-Meteo), and place names for your location (Android, or OpenStreetMap as backup). No account, no tracking, no keys.",

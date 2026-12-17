@@ -122,7 +122,7 @@ class HexAccessibilityService : AccessibilityService() {
 
     fun globalAction(which: Int): Boolean = performGlobalAction(which)
 
-    private fun labelOf(n: AccessibilityNodeInfo): String =
+    private fun nodeLabel(n: AccessibilityNodeInfo): String =
         (n.contentDescription?.toString() ?: n.text?.toString() ?: if (Build.VERSION.SDK_INT >= 26) n.hintText?.toString() else null).orEmpty()
 
     private fun findEditable(): AccessibilityNodeInfo? {
@@ -145,8 +145,8 @@ class HexAccessibilityService : AccessibilityService() {
             var icon: AccessibilityNodeInfo? = null
             for (root in roots()) {
                 collect(root) { n ->
-                    if (icon == null && !n.isEditable && n.isVisibleToUser && re.containsMatchIn(labelOf(n)) &&
-                        labelOf(n).length < 40 && (n.isClickable || n.parent?.isClickable == true)
+                    if (icon == null && !n.isEditable && n.isVisibleToUser && re.containsMatchIn(nodeLabel(n)) &&
+                        nodeLabel(n).length < 40 && (n.isClickable || n.parent?.isClickable == true)
                     ) icon = n
                 }
             }
@@ -176,7 +176,7 @@ class HexAccessibilityService : AccessibilityService() {
             var go: AccessibilityNodeInfo? = null
             collect(root) { n ->
                 if (go == null && !n.isEditable && n.isVisibleToUser &&
-                    Regex("^(search|go|done)$", RegexOption.IGNORE_CASE).matches(labelOf(n).trim()) &&
+                    Regex("^(search|go|done)$", RegexOption.IGNORE_CASE).matches(nodeLabel(n).trim()) &&
                     (n.isClickable || n.parent?.isClickable == true)
                 ) go = n
             }
