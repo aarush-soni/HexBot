@@ -217,7 +217,7 @@ class WakeWordService : Service() {
                             dispatch(heard.text)
                         }
                         Heard.Silence -> {
-                            HexLog.add("hex", "I didn't catch that.")
+                            if (!isFollowUp) HexLog.add("hex", "I didn't catch that.")
                             idle()
                         }
                         is Heard.Failed -> {
@@ -439,7 +439,8 @@ class WakeWordService : Service() {
             }
             HexLog.add("hex", reply.text)
             VoiceState.followUp = reply.expectReply
-            VoiceState.followUpAt = System.currentTimeMillis()
+            // A silent reply (quick screen controls): listen again almost at once instead of after the usual wait.
+            VoiceState.followUpAt = System.currentTimeMillis() - if (reply.expectReply && reply.speech.isBlank()) 3000L else 0L
             VoiceState.lastInteractionAt = System.currentTimeMillis()
             Speaker.say(reply.speech)
             if (VoiceState.listening.value) idle()

@@ -38,6 +38,11 @@
 | `Hex, pause` / `resume` / `next song` / `previous song` | Controls any music app |
 | *(anything HexBot doesn't understand)* | With an AI key (see below), HexBot's AI side works out what you meant, or just chats with a personality. What it works out is **learned**, so the same kind of sentence next time needs no AI |
 | `Hex, who made you` / `what version are you` | HexBot tells you it was made by Aarush, and its version |
+| `Hex, scroll down` / `scroll up` / `zoom in` / `zoom out` / `go back` | Fast silent controls for any app; it keeps listening so you can chain them without saying “Hey Hex” again |
+| `Hex, search lofi beats in this app` / `search this` | Types into the app's own search box |
+| `Hex, play result 3` / `open the second one` | Taps the Nth item in the list on screen |
+| `Hex, open dialer and dial 112` | Opens the dialer (or the named calling app) with the number typed in |
+| **Volume Up twice** | Emergency stop: HexBot shuts down completely |
 | *(a call comes in)* | HexBot says “Incoming call from Mom. Should I pick it up?” — say **yes** to answer, **no** to reject |
 | `Hex, close Instagram` | Force-stops the app through **Phone control** |
 | `Hex, remember that mom means Priya Sharma` | Learns nicknames for apps and contacts |

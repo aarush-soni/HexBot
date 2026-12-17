@@ -53,6 +53,11 @@ class Executor(context: Context) {
                 is Conversation.IncomingCall -> {
                     if (parsed is Command.Confirm) return CallAssistant.respond(ctx, pending, parsed.yes)
                 }
+                is Conversation.AwaitingSearch -> {
+                    if (parsed is Command.Confirm && !parsed.yes) return Reply("Okay, cancelled.")
+                    val q = CommandParser.splitWake(raw).second.ifBlank { raw }
+                    return screenSearch(q)
+                }
                 is Conversation.AwaitingBody -> {
                     if (parsed is Command.Confirm && !parsed.yes) return Reply("Okay, cancelled.")
                     val body = CommandParser.splitWake(raw).second
@@ -158,6 +163,8 @@ class Executor(context: Context) {
         is Command.About -> about(c.topic)
         is Command.Spotify -> spotify(c)
         is Command.Media -> media(c.action)
+        is Command.Screen -> screen(c)
+        is Command.Dial -> dial(c)
         is Command.SendMessage -> messenger.prepare(c)
         is Command.Confirm -> Reply(if (c.yes) "Yes to what? I'm not waiting on anything." else "Okay.")
         Command.ReadNotifications -> Reply(readNotifications())
@@ -633,6 +640,63 @@ class Executor(context: Context) {
         val am = ctx.getSystemService(AudioManager::class.java)
         am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
         am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+    }
+
+    // ------------------------------------------------------------------ fast screen controls
+
+    private val needPhoneControl = "Turn on Phone control in Setup first. After updating HexBot, switch it off and on once."
+
+    /** Quick controls answer silently (no talking) and keep listening, so you can chain "scroll down", "scroll down", "zoom in". */
+    private fun quick(ok: Boolean, text: String, fail: String = "I couldn't do that here."): Reply =
+        if (ok) Reply(text, speech = "", expectReply = true) else Reply(fail)
+
+    private suspend fun screenSearch(q: String): Reply {
+        val svc = com.hexbot.app.phone.HexAccessibilityService.instance ?: return Reply(needPhoneControl)
+        val why = svc.searchInApp(q)
+        return if (why.isEmpty()) quick(true, "Searched for $q.") else Reply(why)
+    }
+
+    private suspend fun screen(c: Command.Screen): Reply {
+        val svc = com.hexbot.app.phone.HexAccessibilityService.instance ?: return Reply(needPhoneControl)
+        return when (c.action) {
+            ScreenAction.SCROLL_DOWN -> quick(svc.scroll(true), "Scrolled down.")
+            ScreenAction.SCROLL_UP -> quick(svc.scroll(false), "Scrolled up.")
+            ScreenAction.ZOOM_IN -> quick(svc.zoom(true), "Zoomed in.")
+            ScreenAction.ZOOM_OUT -> quick(svc.zoom(false), "Zoomed out.")
+            ScreenAction.BACK -> quick(svc.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK), "Back.")
+            ScreenAction.HOME -> quick(svc.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME), "Home.")
+            ScreenAction.RECENTS -> quick(svc.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS), "Recent apps.")
+            ScreenAction.PLAY_RESULT -> quick(svc.tapResult(c.n ?: 1), "Opened result ${c.n ?: 1}.", "I couldn't find result ${c.n ?: 1} on this screen.")
+            ScreenAction.SEARCH_IN_APP -> {
+                val q = c.text
+                if (q == null) {
+                    val why = svc.searchInApp(null)
+                    if (why.isNotEmpty()) Reply(why)
+                    else {
+                        Conversation.set(Conversation.AwaitingSearch(Conversation.expiry()))
+                        Reply("What should I search for?", expectReply = true)
+                    }
+                } else screenSearch(q)
+            }
+        }
+    }
+
+    private fun dial(c: Command.Dial): Reply {
+        val tel = Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + c.number))
+        val generic = c.app == null || Regex("phone|dialer|dialler|calling|call app|keypad|contacts", RegexOption.IGNORE_CASE).containsMatchIn(c.app)
+        if (generic) {
+            startNewTask(tel)
+            return Reply("Dialing ${c.number}.", speech = "Dialing.")
+        }
+        val app = findApp(c.app!!) ?: return Reply("I couldn't find an app called ${c.app}.")
+        tel.setPackage(app.second)
+        if (tel.resolveActivity(ctx.packageManager) != null) {
+            startNewTask(tel)
+            return Reply("Dialing ${c.number} in ${app.first}.", speech = "Dialing.")
+        }
+        val launch = ctx.packageManager.getLaunchIntentForPackage(app.second) ?: return Reply("I can't open ${app.first}.")
+        startNewTask(launch)
+        return Reply("Opened ${app.first}, but it can't take a number from me. Dial ${c.number} yourself.")
     }
 
     private fun media(a: MediaAction): Reply {

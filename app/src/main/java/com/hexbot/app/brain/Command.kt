@@ -31,6 +31,10 @@ sealed interface Command {
     /** query == null means "just play something": resume the last music, else Liked Songs. */
     data class Spotify(val query: String?, val kind: SpotifyKind = SpotifyKind.ANY) : Command
     data class Media(val action: MediaAction) : Command
+    /** Fast hands-free control of whatever app is on screen. [n] = result number, [text] = what to search for. */
+    data class Screen(val action: ScreenAction, val n: Int? = null, val text: String? = null) : Command
+    /** Opens the dialer (or the named calling app) with [number] typed in. */
+    data class Dial(val number: String, val app: String? = null) : Command
     /** text == null means "I know who to message, but not what to say yet". */
     data class SendMessage(val app: MessageApp, val to: String, val text: String?) : Command
     data class Confirm(val yes: Boolean) : Command
@@ -59,3 +63,5 @@ enum class AboutTopic { WHO, CREATOR, VERSION }
 enum class CallVia { PHONE, WHATSAPP }
 
 enum class MessageApp { ANY, WHATSAPP, SMS, EMAIL }
+
+enum class ScreenAction { SCROLL_DOWN, SCROLL_UP, ZOOM_IN, ZOOM_OUT, SEARCH_IN_APP, PLAY_RESULT, BACK, HOME, RECENTS }

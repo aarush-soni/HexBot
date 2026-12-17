@@ -11,8 +11,8 @@ android {
         applicationId = "com.hexbot.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 17
-        versionName = "0.9.0"
+        versionCode = 18
+        versionName = "0.10.0"
     }
 
     // Optional stable signing key. It is read from environment variables, which GitHub

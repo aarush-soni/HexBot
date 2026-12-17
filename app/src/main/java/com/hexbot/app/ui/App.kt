@@ -171,7 +171,7 @@ fun HexApp(resumeTick: Int) {
             add(Perm("Answer phone calls", "Lets HexBot pick up or reject normal calls by voice", has(ctx, Manifest.permission.ANSWER_PHONE_CALLS), false) {
                 askPermission.launch(Manifest.permission.ANSWER_PHONE_CALLS)
             })
-            add(Perm("Phone control", "Flip Wi-Fi, Bluetooth, data, airplane mode; close apps; tap Send", PhoneControl.enabled(ctx), false) {
+            add(Perm("Phone control", "Flip Wi-Fi, Bluetooth, data, airplane mode; scroll, zoom, tap results, search inside apps; close apps; tap Send", PhoneControl.enabled(ctx), false) {
                 openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             })
             add(Perm("Display over other apps", "Open apps and set Clock alarms while HexBot runs in the background", Settings.canDrawOverlays(ctx), false) {

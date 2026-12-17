@@ -70,6 +70,23 @@ object CommandParser {
     private val MEDIA_NEXT = re("^(?:next|skip|next (?:song|track)|skip (?:this )?(?:song|track))$")
     private val MEDIA_PREV = re("^(?:previous|previous (?:song|track)|go back(?: a song)?|last song)$")
     private val MEDIA_PLAY = re("^(?:resume|resume (?:the )?(?:music|song|playback)|continue (?:the )?music|unpause)$")
+    private const val NUMW = "(?:\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)"
+    private const val ORDW = "(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th)"
+    private val SCROLL_DOWN = re("^(?:please )?(?:scroll|swipe|page|go|move) down(?: a (?:bit|little|lot))?$|^next page$")
+    private val SCROLL_UP = re("^(?:please )?(?:scroll|swipe|page|go|move) up(?: a (?:bit|little|lot))?$|^previous page$")
+    private val ZOOM_IN = re("^(?:please )?zoom in(?: a (?:bit|little|lot)| more)?$")
+    private val ZOOM_OUT = re("^(?:please )?zoom out(?: a (?:bit|little|lot)| more)?$")
+    private val GO_BACK = re("^(?:please )?(?:go back|back)$")
+    private val GO_HOME = re("^(?:please )?(?:go home|home screen|go to (?:the )?home screen)$")
+    private val GO_RECENTS = re("^(?:please )?(?:recent apps|recents|show recent apps|show recents)$")
+    private val SEARCH_APP1 = re("^(?:please )?search (?:for )?(.+?) (?:in|on|inside) (?:this|the|current|the current) app$")
+    private val SEARCH_APP2 = re("^(?:please )?search (?:in )?(?:this|the|current|the current) app (?:for )?(.+)$")
+    private val SEARCH_HERE = re("^(?:please )?search (?:for )?(.+?) here$")
+    private val SEARCH_BARE = re("^(?:please )?search (?:this|here|in (?:this|the) app|in app)$")
+    private val RESULT_NUM = re("^(?:please )?(?:play|open|select|tap|click|choose|watch) (?:the )?(?:result|video|song|item|link|number|no)\\s*(?:number|no)?\\s*($NUMW)$")
+    private val RESULT_ORD = re("^(?:please )?(?:play|open|select|tap|click|choose|watch) (?:the )?($ORDW)(?: (?:result|video|song|item|link|one|1))?$")
+    private val DIAL_APP = re("^(?:please )?(?:open|launch|start) (?:the )?(.+?) (?:and|then) (?:dial|call|type|enter) (.+)$")
+    private val DIAL_ONLY = re("^(?:please )?dial (.+)$")
     private val SPOTIFY_ANY = re("^(?:please )?(?:play spotify|resume spotify|spotify|play (?:some |my )?(?:music|songs?)|play something|play a song)$")
     private val SPOTIFY_ON = re("^(?:please )?(?:play|put on|start playing)\\s+(.+?)\\s+(?:on|in|using|with|from)\\s+spotify$")
     private val SPOTIFY_SEARCH = re("^(?:please )?(?:search|find|look up|look for)(?: for)?\\s+(.+?)\\s+(?:on|in|using|with) spotify$")
@@ -162,6 +179,7 @@ object CommandParser {
         if (DATE_WORD.containsMatchIn(t) && DATE_ASK.containsMatchIn(t)) return Command.TellDate
 
         urlCommand(raw, t)?.let { return it }
+        screen(t)?.let { return it }
         media(t)?.let { return it }
         youtube(t.replace("you tube", "youtube"))?.let { return it }
         spotify(t)?.let { return it }
@@ -380,6 +398,50 @@ object CommandParser {
         MEDIA_PREV.matches(t) -> Command.Media(MediaAction.PREVIOUS)
         MEDIA_PLAY.matches(t) -> Command.Media(MediaAction.PLAY)
         else -> null
+    }
+
+    private val NUM_WORDS = mapOf(
+        "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5, "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10,
+        "first" to 1, "second" to 2, "third" to 3, "fourth" to 4, "fifth" to 5, "sixth" to 6, "seventh" to 7, "eighth" to 8, "ninth" to 9, "tenth" to 10,
+    )
+    private val DIGIT_WORDS = mapOf("zero" to "0", "oh" to "0", "one" to "1", "two" to "2", "three" to "3", "four" to "4", "five" to "5", "six" to "6", "seven" to "7", "eight" to "8", "nine" to "9")
+
+    private fun numberOf(w: String): Int? = w.toIntOrNull() ?: NUM_WORDS[w] ?: w.filter { it.isDigit() }.toIntOrNull()
+
+    /** "nine eight 7 6 5" or "98765 43210" -> "9876 5..." digits only; null if fewer than 3 digits. */
+    fun digitsFrom(text: String): String? {
+        val sb = StringBuilder()
+        for (tok in text.trim().split(Regex("\\s+"))) {
+            val d = DIGIT_WORDS[tok] ?: tok.takeIf { it.all { c -> c.isDigit() } }
+            if (d != null) sb.append(d)
+            else if (tok == "double" || tok == "triple") continue
+        }
+        return sb.toString().takeIf { it.length >= 3 }
+    }
+
+    private fun screen(t: String): Command? {
+        when {
+            SCROLL_DOWN.matches(t) -> return Command.Screen(ScreenAction.SCROLL_DOWN)
+            SCROLL_UP.matches(t) -> return Command.Screen(ScreenAction.SCROLL_UP)
+            ZOOM_IN.matches(t) -> return Command.Screen(ScreenAction.ZOOM_IN)
+            ZOOM_OUT.matches(t) -> return Command.Screen(ScreenAction.ZOOM_OUT)
+            GO_BACK.matches(t) -> return Command.Screen(ScreenAction.BACK)
+            GO_HOME.matches(t) -> return Command.Screen(ScreenAction.HOME)
+            GO_RECENTS.matches(t) -> return Command.Screen(ScreenAction.RECENTS)
+            SEARCH_BARE.matches(t) -> return Command.Screen(ScreenAction.SEARCH_IN_APP)
+        }
+        (SEARCH_APP1.find(t) ?: SEARCH_APP2.find(t) ?: SEARCH_HERE.find(t))?.groupValues?.get(1)?.trim()
+            ?.takeIf { it.isNotEmpty() }?.let { return Command.Screen(ScreenAction.SEARCH_IN_APP, text = it) }
+        (RESULT_NUM.find(t) ?: RESULT_ORD.find(t))?.groupValues?.get(1)?.let { w ->
+            numberOf(w)?.takeIf { it in 1..10 }?.let { return Command.Screen(ScreenAction.PLAY_RESULT, n = it) }
+        }
+        DIAL_APP.find(t)?.let { m ->
+            digitsFrom(m.groupValues[2])?.let { return Command.Dial(it, m.groupValues[1].trim()) }
+        }
+        DIAL_ONLY.find(t)?.let { m ->
+            digitsFrom(m.groupValues[1])?.let { return Command.Dial(it, null) }
+        }
+        return null
     }
 
     private fun spotify(t: String): Command? {

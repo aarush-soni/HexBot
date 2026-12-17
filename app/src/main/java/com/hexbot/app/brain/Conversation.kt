@@ -31,6 +31,9 @@ object Conversation {
         override val expiresAt: Long,
     ) : Pending
 
+    /** "Search this": the search box is open and the next thing you say is what to search for. */
+    data class AwaitingSearch(override val expiresAt: Long) : Pending
+
     private val _state = MutableStateFlow<Pending?>(null)
     val state: StateFlow<Pending?> = _state.asStateFlow()
 

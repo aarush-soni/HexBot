@@ -46,6 +46,10 @@ private val SKILLS = listOf(
         listOf("Open YouTube", "Call Mom", "Remember that mom means Priya Sharma"),
     ),
     Skill(
+        "Control the screen", "Fast hands-free control of any app. Needs Phone control in Setup.",
+        listOf("Scroll down", "Zoom in", "Search lofi beats in this app", "Play result 3", "Open dialer and dial 112"),
+    ),
+    Skill(
         "Music", "Spotify and media controls.",
         listOf("Play Kesariya on Spotify", "Search Kesariya on Spotify", "Play my liked songs", "Pause", "Next song"),
     ),

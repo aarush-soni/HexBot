@@ -1,7 +1,13 @@
 package com.hexbot.app.phone
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.graphics.Rect
+import android.os.Build
+import android.os.Process
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +52,167 @@ class HexAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {}
+
+    // ------------------------------------------------------------------ force exit: press Volume Up twice
+
+    @Volatile private var lastVolumeUp = 0L
+
+    /** Two quick Volume Up presses shut HexBot down completely, in case anything goes wrong. The key still changes the volume. */
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastVolumeUp in 1..700) {
+                lastVolumeUp = 0
+                forceExit()
+            } else {
+                lastVolumeUp = now
+            }
+        }
+        return false
+    }
+
+    private fun forceExit() {
+        try {
+            stopService(android.content.Intent(this, com.hexbot.app.voice.WakeWordService::class.java))
+        } catch (e: Exception) {
+            // killing the process below stops it anyway
+        }
+        try {
+            getSystemService(android.app.NotificationManager::class.java).cancel(com.hexbot.app.schedule.HexNotifications.ID_SERVICE)
+            android.widget.Toast.makeText(this, "HexBot force-stopped", android.widget.Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            // not important
+        }
+        android.os.Handler(mainLooper).postDelayed({ Process.killProcess(Process.myPid()) }, 500)
+    }
+
+    // ------------------------------------------------------------------ fast screen controls
+
+    private fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long): Boolean {
+        val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
+        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build()
+        return dispatchGesture(g, null, null)
+    }
+
+    /** Scroll the page in the app on screen, like a finger would. */
+    fun scroll(down: Boolean): Boolean {
+        val m = resources.displayMetrics
+        val x = m.widthPixels / 2f
+        val a = m.heightPixels * 0.70f
+        val b = m.heightPixels * 0.30f
+        return if (down) swipe(x, a, x, b, 220) else swipe(x, b, x, a, 220)
+    }
+
+    /** Pinch with two fingers: zoom in = fingers move apart. */
+    fun zoom(zoomIn: Boolean): Boolean {
+        val m = resources.displayMetrics
+        val cx = m.widthPixels / 2f
+        val cy = m.heightPixels / 2f
+        val near = m.widthPixels * 0.06f
+        val far = m.widthPixels * 0.32f
+        val (s, e) = if (zoomIn) near to far else far to near
+        val left = Path().apply { moveTo(cx - s, cy); lineTo(cx - e, cy) }
+        val right = Path().apply { moveTo(cx + s, cy); lineTo(cx + e, cy) }
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(left, 0, 320))
+            .addStroke(GestureDescription.StrokeDescription(right, 0, 320))
+            .build()
+        return dispatchGesture(g, null, null)
+    }
+
+    fun globalAction(which: Int): Boolean = performGlobalAction(which)
+
+    private fun labelOf(n: AccessibilityNodeInfo): String =
+        (n.contentDescription?.toString() ?: n.text?.toString() ?: if (Build.VERSION.SDK_INT >= 26) n.hintText?.toString() else null).orEmpty()
+
+    private fun findEditable(): AccessibilityNodeInfo? {
+        for (root in roots()) {
+            var hit: AccessibilityNodeInfo? = null
+            collect(root) { n -> if (hit == null && n.isEditable && n.isVisibleToUser) hit = n }
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    /**
+     * Search inside the app on screen: opens its search box (if needed), types [query] and submits.
+     * With [query] == null it only opens the box. Returns "" on success, otherwise why it failed.
+     */
+    suspend fun searchInApp(query: String?): String {
+        var box = findEditable()
+        if (box == null) {
+            val re = Regex("\\bsearch\\b|\\bfind\\b", RegexOption.IGNORE_CASE)
+            var icon: AccessibilityNodeInfo? = null
+            for (root in roots()) {
+                collect(root) { n ->
+                    if (icon == null && !n.isEditable && n.isVisibleToUser && re.containsMatchIn(labelOf(n)) &&
+                        labelOf(n).length < 40 && (n.isClickable || n.parent?.isClickable == true)
+                    ) icon = n
+                }
+            }
+            val i = icon ?: return "I can't see a search button in this app."
+            click(i)
+            var tries = 0
+            while (box == null && tries < 10) {
+                delay(150)
+                box = findEditable()
+                tries++
+            }
+        }
+        val field = box ?: return "I opened search but couldn't find the text box."
+        field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (query == null) return ""
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, query)
+        }
+        if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return "I couldn't type into the search box."
+        delay(250)
+        if (Build.VERSION.SDK_INT >= 30 &&
+            field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        ) return ""
+        // Older phones: press a visible Search button instead.
+        for (root in roots()) {
+            var go: AccessibilityNodeInfo? = null
+            collect(root) { n ->
+                if (go == null && !n.isEditable && n.isVisibleToUser &&
+                    Regex("^(search|go|done)$", RegexOption.IGNORE_CASE).matches(labelOf(n).trim()) &&
+                    (n.isClickable || n.parent?.isClickable == true)
+                ) go = n
+            }
+            go?.let { click(it); return "" }
+        }
+        return "I typed it but couldn't press search."
+    }
+
+    /** Taps the Nth item of the list on screen (1 = the first one from the top). */
+    fun tapResult(n: Int): Boolean {
+        val m = resources.displayMetrics
+        val w = m.widthPixels
+        val h = m.heightPixels
+        val root = rootInActiveWindow ?: return false
+        class Cand(val node: AccessibilityNodeInfo, val r: Rect)
+        val cands = ArrayList<Cand>()
+        collect(root) { node ->
+            if (node.isClickable && node.isVisibleToUser) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                val id = node.viewIdResourceName.orEmpty().lowercase()
+                if (r.width() >= w * 0.5f && r.height() >= h * 0.045f && r.top > h * 0.08f && r.bottom < h * 0.95f &&
+                    !id.contains("mini") && !id.contains("tab") && !id.contains("toolbar")
+                ) cands.add(Cand(node, r))
+            }
+        }
+        // A big clickable wrapper around other candidates is not a row itself.
+        val rows = cands.filter { c -> cands.none { o -> o !== c && c.r.contains(o.r) } }
+            .sortedWith(compareBy({ it.r.top }, { it.r.left }))
+        val pick = rows.getOrNull(n - 1) ?: return false
+        if (click(pick.node)) return true
+        val path = Path().apply { moveTo(pick.r.exactCenterX(), pick.r.exactCenterY()) }
+        return dispatchGesture(
+            GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build(), null, null,
+        )
+    }
 
     // ------------------------------------------------------------------ auto-tap buttons in other apps
 

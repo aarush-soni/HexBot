@@ -81,10 +81,12 @@ fun AiSettingsPanel() {
                 } else {
                     status = "Testing…"
                     scope.launch {
+                        val t0 = System.currentTimeMillis()
                         val r = withContext(Dispatchers.IO) { AiBrain.ask(k, model, "what is two plus two") }
+                        val secs = (System.currentTimeMillis() - t0) / 1000.0
                         status = when (r) {
-                            is AiBrain.Result.Failed -> AiBrain.explain(r.reason) + " (" + r.detail + ")"
-                            else -> "Works. (Remember to press Save.)"
+                            is AiBrain.Result.Failed -> AiBrain.explain(r.reason) + " (" + r.detail + ") after " + String.format("%.1f", secs) + "s"
+                            else -> "Works, took " + String.format("%.1f", secs) + "s. (Remember to press Save.)"
                         }
                     }
                 }

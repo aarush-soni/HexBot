@@ -117,7 +117,9 @@ fun SetupScreen(
                 Text("About Phone control", color = HexText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     "Android doesn't let normal apps flip Wi-Fi, Bluetooth or mobile data. Phone control works around that by pressing the buttons in Settings for you, only when you ask. " +
-                        "On Android 13 and newer, first open HexBot's App info, tap the ⋮ menu and choose “Allow restricted settings”. Then switch on HexBot in Accessibility settings.",
+                        "On Android 13 and newer, first open HexBot's App info, tap the ⋮ menu and choose “Allow restricted settings”. Then switch on HexBot in Accessibility settings. " +
+                        "Phone control also powers scroll, zoom, tap-a-result and in-app search. Emergency stop: press Volume Up twice quickly and HexBot shuts itself down completely. " +
+                        "After an update that adds new powers, switch HexBot off and on again in Accessibility settings once.",
                     color = HexMuted,
                     fontSize = 13.sp,
                 )
@@ -128,7 +130,7 @@ fun SetupScreen(
         item { SectionLabel("About") }
         item {
             Panel {
-                Text("HexBot 0.9.0", color = HexText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("HexBot 0.10.0", color = HexText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     "Speech is recognized on your phone and the audio is thrown away. Only sentences that start with “Hey Hex” are acted on. " +
                         "Your reminders and nicknames stay on this device. Things that go online only when you ask: searches and page summaries (Wikipedia, DuckDuckGo and the page itself), weather (Open-Meteo), and place names for your location (Android, or OpenStreetMap as backup). No account, no tracking, no keys.",
