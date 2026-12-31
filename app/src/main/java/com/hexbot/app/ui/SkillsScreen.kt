@@ -47,7 +47,11 @@ private val SKILLS = listOf(
     ),
     Skill(
         "Control the screen", "Fast hands-free control of any app. Needs Phone control in Setup.",
-        listOf("Scroll down", "Zoom in", "Search lofi beats in this app", "Play result 3", "Open dialer and dial 112"),
+        listOf("Scroll down", "Zoom in", "Take a screenshot", "Lock the phone", "Open quick settings", "Search lofi beats in this app", "Play result 3", "Open dialer and dial 112"),
+    ),
+    Skill(
+        "Everyday helpers", "Work offline, no setup.",
+        listOf("What is 15 percent of 2400", "Convert 10 km to miles", "Note down buy milk", "Read my notes", "What's my battery", "Flip a coin", "Tell me a joke"),
     ),
     Skill(
         "Music", "Spotify and media controls.",

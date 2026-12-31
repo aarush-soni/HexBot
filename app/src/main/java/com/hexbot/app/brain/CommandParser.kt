@@ -72,6 +72,10 @@ object CommandParser {
     private val MEDIA_PLAY = re("^(?:resume|resume (?:the )?(?:music|song|playback)|continue (?:the )?music|unpause)$")
     private const val NUMW = "(?:\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)"
     private const val ORDW = "(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th)"
+    private val SHOT = re("^(?:please )?(?:take (?:a )?|capture (?:a )?)?screenshot$|^(?:please )?(?:take|capture) a screen shot$")
+    private val LOCK = re("^(?:please )?lock (?:the |my )?(?:screen|phone)$|^lock$|^turn off (?:the |my )?screen$")
+    private val NOTIF_SHADE = re("^(?:please )?(?:open|pull down|show) (?:the |my )?notifications? (?:panel|shade|bar|tray)$|^(?:please )?(?:open|pull down) (?:the |my )?notifications?$")
+    private val QUICK_SET = re("^(?:please )?(?:open|show|pull down) (?:the )?quick settings$")
     private val SCROLL_DOWN = re("^(?:please )?(?:scroll|swipe|page|go|move) down(?: a (?:bit|little|lot))?$|^next page$")
     private val SCROLL_UP = re("^(?:please )?(?:scroll|swipe|page|go|move) up(?: a (?:bit|little|lot))?$|^previous page$")
     private val ZOOM_IN = re("^(?:please )?zoom in(?: a (?:bit|little|lot)| more)?$")
@@ -155,6 +159,8 @@ object CommandParser {
         if (ABOUT_CREATOR.containsMatchIn(t)) return Command.About(AboutTopic.CREATOR)
         if (ABOUT_VERSION.containsMatchIn(t)) return Command.About(AboutTopic.VERSION)
         if (ABOUT_WHO.containsMatchIn(t)) return Command.About(AboutTopic.WHO)
+
+        extras(raw, t)?.let { return it }
 
         if (WA_CALL.containsMatchIn(t)) callCommand(t)?.let { return it }
         message(t.replace("whats app", "whatsapp").replace("e mail", "email"))?.let { return withRawEmail(it, raw) }
@@ -419,8 +425,58 @@ object CommandParser {
         return sb.toString().takeIf { it.length >= 3 }
     }
 
+    private val WAKE_PREFIX = Regex("^\\s*(?:(?:hey|ok|okay|hi|hello)\\s+)?hex(?:\\s*bot)?\\s*[,:]?\\s*", RegexOption.IGNORE_CASE)
+    private val MATH_PREFIX = Regex("^(?:please\\s+)?(?:calculate|compute|solve|evaluate|work out|what is|what's|whats|how much is)\\s+(.+)$", RegexOption.IGNORE_CASE)
+    private val CONV_A = Regex("^(?:convert|change)\\s+([\\d.]+)\\s*([a-z°/ ]+?)\\s+(?:to|into|in)\\s+([a-z° ]+)$", RegexOption.IGNORE_CASE)
+    private val CONV_B = Regex("^how (?:many|much)\\s+([a-z° ]+?)\\s+(?:are |is )?(?:in|there in)\\s+([\\d.]+)\\s*([a-z° ]+)$", RegexOption.IGNORE_CASE)
+    private val CONV_C = Regex("^([\\d.]+)\\s*([a-z°]+(?: [a-z]+)?)\\s+(?:to|in|into)\\s+([a-z° ]+)$", RegexOption.IGNORE_CASE)
+    private val NOTE_ADD = listOf(
+        Regex("^(?:please\\s+)?(?:take|make|write|add|save) (?:a )?note(?: that| saying| to self)?[:,]?\\s+(.+)$", RegexOption.IGNORE_CASE),
+        Regex("^(?:please\\s+)?note (?:down |that )?(.+)$", RegexOption.IGNORE_CASE),
+        Regex("^(?:please\\s+)?add (.+) to (?:my )?notes$", RegexOption.IGNORE_CASE),
+    )
+    private val NOTE_READ = re("^(?:please )?(?:read|show|open|what are|whats in) (?:me )?(?:my )?notes$")
+    private val NOTE_CLEAR = re("^(?:please )?(?:clear|delete|erase|remove) (?:all )?(?:of )?(?:my )?notes$")
+    private val BATTERY = re("^(?:please )?(?:what ?s |what is |whats |how is |check )?(?:my |the |phone )?(?:phone )?battery(?: level| percentage| percent| status| life)?(?: is it| do i have| left| is left)?$|^how much battery(?: do i have| is left| left)?$|^is (?:my phone|it) charging$")
+    private val COIN = re("^(?:please )?(?:flip|toss) a coin$|^heads or tails$")
+    private val DICE = re("^(?:please )?roll (?:a |an )?(?:die|dice)$|^(?:please )?roll (\\d) dice$")
+    private val JOKE = re("^(?:please )?(?:tell me |say |crack )?(?:a )?joke$|^make me laugh$")
+    private val RANDOM = re("^(?:please )?(?:give me |pick )?(?:a )?random number(?: between (\\d+) and (\\d+))?$|^pick a number between (\\d+) and (\\d+)$")
+
+    /** Everyday helpers that need no phone permissions: maths, units, notes, battery, coin/dice/jokes. */
+    private fun extras(raw: String, t: String): Command? {
+        val body = raw.replace(WAKE_PREFIX, "").trim().trimEnd('.', '!', '?', ' ')
+        // notes (keep the user's own capitalisation)
+        for (re in NOTE_ADD) re.find(body)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { return Command.Note(NoteAction.ADD, it.replaceFirstChar { c -> c.uppercase() }) }
+        if (NOTE_READ.matches(t)) return Command.Note(NoteAction.READ)
+        if (NOTE_CLEAR.matches(t)) return Command.Note(NoteAction.CLEAR)
+        if (BATTERY.matches(t)) return Command.Battery
+        if (COIN.matches(t)) return Command.Fun(FunKind.COIN)
+        DICE.find(t)?.let { return Command.Fun(FunKind.DICE, it.groupValues[1].toIntOrNull() ?: 1) }
+        if (JOKE.matches(t)) return Command.Fun(FunKind.JOKE)
+        RANDOM.find(t)?.let { m ->
+            val g = m.groupValues
+            val lo = (g[1].ifEmpty { g[3] }).toIntOrNull() ?: 1
+            val hi = (g[2].ifEmpty { g[4] }).toIntOrNull() ?: 100
+            return Command.Fun(FunKind.RANDOM, minOf(lo, hi), maxOf(lo, hi))
+        }
+        // unit conversion
+        CONV_A.find(body)?.let { m -> m.groupValues[1].toDoubleOrNull()?.let { v -> Calc.convert(v, m.groupValues[2], m.groupValues[3]) }?.let { return Command.Calc(it) } }
+        CONV_B.find(body)?.let { m -> m.groupValues[2].toDoubleOrNull()?.let { v -> Calc.convert(v, m.groupValues[3], m.groupValues[1]) }?.let { return Command.Calc(it) } }
+        CONV_C.find(body)?.let { m -> m.groupValues[1].toDoubleOrNull()?.let { v -> Calc.convert(v, m.groupValues[2], m.groupValues[3]) }?.let { return Command.Calc(it) } }
+        // maths
+        val expr = MATH_PREFIX.find(body)?.groupValues?.get(1) ?: body
+        Calc.eval(expr)?.let { v -> return Command.Calc("${expr.trim().trimEnd('?')} is ${Calc.format(v)}") }
+        return null
+    }
+
     private fun screen(t: String): Command? {
         when {
+            SHOT.matches(t) -> return Command.Screen(ScreenAction.SCREENSHOT)
+            LOCK.matches(t) -> return Command.Screen(ScreenAction.LOCK)
+            NOTIF_SHADE.matches(t) -> return Command.Screen(ScreenAction.NOTIFICATIONS)
+            QUICK_SET.matches(t) -> return Command.Screen(ScreenAction.QUICK_SETTINGS)
             SCROLL_DOWN.matches(t) -> return Command.Screen(ScreenAction.SCROLL_DOWN)
             SCROLL_UP.matches(t) -> return Command.Screen(ScreenAction.SCROLL_UP)
             ZOOM_IN.matches(t) -> return Command.Screen(ScreenAction.ZOOM_IN)

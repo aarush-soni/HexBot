@@ -127,6 +127,20 @@ class Store(context: Context) {
             prefs.edit().putBoolean("ai_enabled", value).apply()
         }
 
+    // ---- quick notes ("note down buy milk") ----
+
+    fun notes(): List<String> = (prefs.getString("notes", "") ?: "").lines().filter { it.isNotBlank() }
+
+    @Synchronized
+    fun addNote(text: String) {
+        val all = (notes() + text.replace('\n', ' ').trim()).takeLast(50)
+        prefs.edit().putString("notes", all.joinToString("\n")).apply()
+    }
+
+    fun clearNotes() {
+        prefs.edit().remove("notes").apply()
+    }
+
     // ---- phrases HexBot learned from the AI helper (stay on this phone) ----
 
     fun learnedRules(): List<com.hexbot.app.brain.LearnedPhrases.Rule> =

@@ -164,6 +164,10 @@ class Executor(context: Context) {
         is Command.Spotify -> spotify(c)
         is Command.Media -> media(c.action)
         is Command.Screen -> screen(c)
+        is Command.Calc -> Reply(c.answer + ".")
+        is Command.Note -> note(c)
+        is Command.Battery -> battery()
+        is Command.Fun -> funStuff(c)
         is Command.Dial -> dial(c)
         is Command.SendMessage -> messenger.prepare(c)
         is Command.Confirm -> Reply(if (c.yes) "Yes to what? I'm not waiting on anything." else "Okay.")
@@ -659,6 +663,10 @@ class Executor(context: Context) {
     private suspend fun screen(c: Command.Screen): Reply {
         val svc = com.hexbot.app.phone.HexAccessibilityService.instance ?: return Reply(needPhoneControl)
         return when (c.action) {
+            ScreenAction.SCREENSHOT -> quick(svc.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT), "Screenshot taken.", "This phone won't let me take a screenshot.")
+            ScreenAction.LOCK -> if (svc.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)) Reply("Locked.", speech = "") else Reply("This phone won't let me lock the screen.")
+            ScreenAction.NOTIFICATIONS -> quick(svc.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS), "Notifications.")
+            ScreenAction.QUICK_SETTINGS -> quick(svc.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS), "Quick settings.")
             ScreenAction.SCROLL_DOWN -> quick(svc.scroll(true), "Scrolled down.")
             ScreenAction.SCROLL_UP -> quick(svc.scroll(false), "Scrolled up.")
             ScreenAction.ZOOM_IN -> quick(svc.zoom(true), "Zoomed in.")
@@ -677,6 +685,70 @@ class Executor(context: Context) {
                         Reply("What should I search for?", expectReply = true)
                     }
                 } else screenSearch(q)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ everyday helpers
+
+    private fun note(c: Command.Note): Reply = when (c.action) {
+        NoteAction.ADD -> {
+            store.addNote(c.text.orEmpty())
+            Reply("Noted: ${c.text}")
+        }
+        NoteAction.CLEAR -> {
+            store.clearNotes()
+            Reply("All notes cleared.")
+        }
+        NoteAction.READ -> {
+            val all = store.notes()
+            if (all.isEmpty()) Reply("You have no notes.")
+            else {
+                val last = all.takeLast(5).reversed()
+                Reply(
+                    (if (all.size == 1) "You have one note. " else "You have ${all.size} notes. Latest first. ") +
+                        last.mapIndexed { i, n -> "${i + 1}: $n." }.joinToString(" ")
+                )
+            }
+        }
+    }
+
+    private fun battery(): Reply {
+        val bm = ctx.getSystemService(android.os.BatteryManager::class.java)
+        val level = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        if (level <= 0) return Reply("I couldn't read the battery.")
+        val charging = bm.isCharging
+        return Reply("Battery is at $level percent" + (if (charging) " and charging." else ".") +
+            if (!charging && level <= 15) " That's low, maybe plug in." else "")
+    }
+
+    private val jokes = listOf(
+        "Why don't programmers like nature? It has too many bugs.",
+        "I told my phone I needed space. Now it won't stop showing me storage warnings.",
+        "Why did the scarecrow win an award? He was outstanding in his field.",
+        "I would tell you a UDP joke, but you might not get it.",
+        "Why did the developer go broke? He used up all his cache.",
+        "What do you call a fake noodle? An impasta.",
+        "Why was the computer cold? It left its Windows open.",
+        "I asked my assistant for a joke about time. It said, give me a second.",
+        "Why do Java developers wear glasses? Because they don't C sharp.",
+        "What's a robot's favourite snack? Microchips.",
+    )
+
+    private fun funStuff(c: Command.Fun): Reply {
+        val r = java.util.Random()
+        return when (c.kind) {
+            FunKind.COIN -> Reply(if (r.nextBoolean()) "Heads." else "Tails.")
+            FunKind.DICE -> {
+                val n = (c.a ?: 1).coerceIn(1, 6)
+                val rolls = List(n) { r.nextInt(6) + 1 }
+                Reply(if (n == 1) "You rolled a ${rolls[0]}." else "You rolled ${rolls.joinToString(", ")}. Total ${rolls.sum()}.")
+            }
+            FunKind.JOKE -> Reply(jokes[r.nextInt(jokes.size)])
+            FunKind.RANDOM -> {
+                val lo = c.a ?: 1
+                val hi = c.b ?: 100
+                Reply("${lo + r.nextInt(hi - lo + 1)}.")
             }
         }
     }

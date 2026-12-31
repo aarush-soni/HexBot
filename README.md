@@ -43,6 +43,10 @@
 | `Hex, play result 3` / `open the second one` | Taps the Nth item in the list on screen |
 | `Hex, open dialer and dial 112` | Opens the dialer (or the named calling app) with the number typed in |
 | **Volume Up twice** | Emergency stop: HexBot shuts down completely |
+| `Hex, what is 15 percent of 2400` / `convert 10 km to miles` | Maths and unit conversion, offline |
+| `Hex, note down buy milk` / `read my notes` / `clear my notes` | Quick notes on your phone |
+| `Hex, what's my battery` / `flip a coin` / `roll a dice` / `tell me a joke` | Small everyday helpers |
+| `Hex, take a screenshot` / `lock the phone` / `open quick settings` | Needs Phone control |
 | *(a call comes in)* | HexBot says “Incoming call from Mom. Should I pick it up?” — say **yes** to answer, **no** to reject |
 | `Hex, close Instagram` | Force-stops the app through **Phone control** |
 | `Hex, remember that mom means Priya Sharma` | Learns nicknames for apps and contacts |

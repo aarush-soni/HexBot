@@ -33,6 +33,11 @@ sealed interface Command {
     data class Media(val action: MediaAction) : Command
     /** Fast hands-free control of whatever app is on screen. [n] = result number, [text] = what to search for. */
     data class Screen(val action: ScreenAction, val n: Int? = null, val text: String? = null) : Command
+    /** A finished answer from maths or unit conversion, e.g. "12 times 8 is 96". */
+    data class Calc(val answer: String) : Command
+    data class Note(val action: NoteAction, val text: String? = null) : Command
+    data object Battery : Command
+    data class Fun(val kind: FunKind, val a: Int? = null, val b: Int? = null) : Command
     /** Opens the dialer (or the named calling app) with [number] typed in. */
     data class Dial(val number: String, val app: String? = null) : Command
     /** text == null means "I know who to message, but not what to say yet". */
@@ -64,4 +69,8 @@ enum class CallVia { PHONE, WHATSAPP }
 
 enum class MessageApp { ANY, WHATSAPP, SMS, EMAIL }
 
-enum class ScreenAction { SCROLL_DOWN, SCROLL_UP, ZOOM_IN, ZOOM_OUT, SEARCH_IN_APP, PLAY_RESULT, BACK, HOME, RECENTS }
+enum class NoteAction { ADD, READ, CLEAR }
+
+enum class FunKind { COIN, DICE, JOKE, RANDOM }
+
+enum class ScreenAction { SCREENSHOT, LOCK, NOTIFICATIONS, QUICK_SETTINGS, SCROLL_DOWN, SCROLL_UP, ZOOM_IN, ZOOM_OUT, SEARCH_IN_APP, PLAY_RESULT, BACK, HOME, RECENTS }
